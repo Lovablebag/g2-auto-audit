@@ -145,20 +145,20 @@ function protOf(kind, raw){
   const p = Number(S.prot[kind]||0)/100;
   return raw * (1-p);
 }
-function suggestRow(r){
+// Suggested net: weighted blend of the protected rates (60% B2B, 30% B2C, 10% comparable;
+// 2/3 and 1/3 when there is no comparable), then CAPPED so it can never be above
+// protected B2B or protected B2C. B2B and B2C are required to give a suggestion.
+function calcRow(r){
   const b2b=num(r.b2b), b2c=num(r.b2c), comp=num(r.comp);
   if(b2b==null || b2c==null) return null;
   const pb=protOf('b2b',b2b), pc=protOf('b2c',b2c), pj=protOf('comp',comp);
   const weighted=comp==null ? pb*(2/3)+pc*(1/3) : pb*0.6+pc*0.3+pj*0.1;
-  return Math.max(weighted, pb);
+  const net=Math.min(weighted, pb, pc);
+  const by= net===pc ? 'B2C cap' : (net===pb ? 'B2B cap' : 'Blend');
+  return {net, by};
 }
-function floored(r){
-  const b2b=num(r.b2b), b2c=num(r.b2c), comp=num(r.comp);
-  if(b2b==null || b2c==null) return false;
-  const pb=protOf('b2b',b2b), pc=protOf('b2c',b2c), pj=protOf('comp',comp);
-  const weighted=comp==null ? pb*(2/3)+pc*(1/3) : pb*0.6+pc*0.3+pj*0.1;
-  return weighted<pb;
-}
+function suggestRow(r){ const c=calcRow(r); return c? c.net : null; }
+function rateSetBy(r){ const c=calcRow(r); return c? c.by : ''; }
 function suggestedList(){ return S.rows.map(suggestRow).filter(v=>v!=null); }
 function avgSuggest(){ const a=suggestedList(); return a.length? a.reduce((x,y)=>x+y,0)/a.length : null; }
 
@@ -266,7 +266,7 @@ function downloadSheet(){
   };
   const rows=S.rows.map(r=>{
     const sg=suggestRow(r);
-    return [r.date, r.nights||1, num(r.b2c), num(r.b2b), num(r.comp), protOf('b2b',num(r.b2b)), protOf('b2c',num(r.b2c)), protOf('comp',num(r.comp)), sg, floored(r)?'✓ Floor':''];
+    return [r.date, r.nights||1, num(r.b2c), num(r.b2b), num(r.comp), protOf('b2b',num(r.b2b)), protOf('b2c',num(r.b2c)), protOf('comp',num(r.comp)), sg, rateSetBy(r)];
   });
   const book={
     title:'Pre-buy Price Check',
@@ -277,7 +277,7 @@ function downloadSheet(){
     hotel, comp, cur,
     start:S.contract.start, end:S.contract.end, nights, rooms, gRooms:gRooms==null?'':gRooms,
     pb:Number(S.prot.b2b||0)/100, pc:Number(S.prot.b2c||0)/100, pj:Number(S.prot.comp||0)/100,
-    lyCOS:num(S.last.cos), lyRN:num(S.last.rn), incremental:m.incremental,
+    marginNight:m.marginNight, marginG:m.marginGuaranteed, marginAll:m.marginAll, breakEven:m.breakEven,
     rows
   };
   const blob=buildPrebuyXlsx(book);
@@ -287,7 +287,7 @@ function downloadSheet(){
   a.click();
 }
 function buildPrebuyXlsx(b){
-  const esc=s=>String(s==null?'':s).replace(/&/g,'&').replace(/</g,'<').replace(/>/g,'>');
+  const esc=s=>String(s==null?'':s).replace(/&/g,'&amp;').replace(/</g,'&lt;').replace(/>/g,'&gt;');
   const col=n=>{ let s=''; n+=1; while(n){ const m=(n-1)%26; s=String.fromCharCode(65+m)+s; n=Math.floor((n-1)/26); } return s; };
   const ref=(r,c)=>col(c)+r;
   const cells=[];
@@ -311,13 +311,14 @@ function buildPrebuyXlsx(b){
     add(9+i,0,row[0],10); span(9+i,0,1); add(9+i,2,row[1],11); span(9+i,2,4);
   });
   [['vs B2B',b.pb],['vs B2C',b.pc],['vs Comparable hotel',b.pj]].forEach((row,i)=>{ add(9+i,6,row[0],10); span(9+i,6,8); add(9+i,9,row[1],12); });
-  add(13,6,'LAST YEAR',9); span(13,6,9);
-  [['Cost of sales',b.lyCOS],['Room nights',b.lyRN],['Incremental vs last year',b.incremental]].forEach((row,i)=>{
-    add(14+i,6,row[0],10); span(14+i,6,8); add(14+i,9,row[1]==null?'-':row[1], i===1?11:13);
+  add(13,6,'DEAL VALUE',9); span(13,6,9);
+  [['Gross margin per room night vs B2B',b.marginNight,13],['Gross margin, guaranteed rooms',b.marginG,13],['Gross margin, all rooms',b.marginAll,13],['Break-even sell-through',b.breakEven,21]].forEach((row,i)=>{
+    add(14+i,6,row[0],10); span(14+i,6,8); add(14+i,9,row[1]==null?'-':row[1],row[2]);
   });
-  add(18,0,'How the suggested net is built:  60% protected B2B  +  30% protected B2C  +  10% protected comparable.  The result is never below protected B2B: that rate is the floor (rows marked ✓ Floor).',14); span(18,0,9);
-  add(20,0,'DATE-BY-DATE PRICING',9); span(20,0,9);
-  ['Date','Nights','B2C','B2B','Comparable','After prot. B2B','After prot. B2C','After prot. Comp.','Suggested net','Floor (vs B2B)'].forEach((h,i)=>add(21,i,h,15));
+  add(18,0,'Suggested net = weighted blend of the protected B2B, B2C and comparable rates (60% / 30% / 10%; B2B and B2C only when there is no comparable), capped so it is never above protected B2B or protected B2C.',14); span(18,0,9);
+  add(19,0,'Gross margin = average B2B rate minus average suggested net, on the dates with a suggestion, assuming rooms are sold at the B2B rate. Break-even = share of pre-bought nights to sell to recover the cost.',14); span(19,0,9);
+  add(20,0,'DATE-BY-DATE PRICING  ·  all rates are per night, whatever the number of nights searched',9); span(20,0,9);
+  ['Date','Nights searched','B2C / night','B2B / night','Comparable / night','After prot. B2B','After prot. B2C','After prot. Comp.','Suggested net','Rate set by'].forEach((h,i)=>add(21,i,h,15));
   b.rows.forEach((row,ri)=>{
     const base=ri%2?17:16;
     add(22+ri,0,row[0]||'',base);
@@ -327,7 +328,7 @@ function buildPrebuyXlsx(b){
   });
   const byRow={};
   cells.forEach(xml=>{ const m=xml.match(/ r="[A-Z]+(\d+)"/); if(!m) return; (byRow[m[1]]=byRow[m[1]]||[]).push(xml); });
-  const heights={1:36,2:22,4:20,5:34,6:18,8:22,18:34,20:22,21:32};
+  const heights={1:36,2:22,4:20,5:34,6:18,8:22,18:34,19:34,20:22,21:32};
   const rowXml=Object.keys(byRow).sort((a,b)=>a-b).map(r=>'<row r="'+r+'" ht="'+(heights[r]||(r>=22?19:18))+'" customHeight="1">'+byRow[r].join('')+'</row>').join('');
   const sheetXml='<?xml version="1.0" encoding="UTF-8" standalone="yes"?>'+
     '<worksheet xmlns="http://schemas.openxmlformats.org/spreadsheetml/2006/main">'+
@@ -350,9 +351,9 @@ function buildPrebuyXlsx(b){
 function stylesheet(){
   const fonts=['<font><sz val="11"/><name val="Calibri"/></font>','<font><b/><sz val="20"/><color rgb="FFFFFFFF"/><name val="Calibri"/></font>','<font><sz val="11"/><color rgb="FFDCE6F0"/><name val="Calibri"/></font>','<font><b/><sz val="9"/><color rgb="FF6B7785"/><name val="Calibri"/></font>','<font><b/><sz val="20"/><color rgb="FF2A9D8F"/><name val="Calibri"/></font>','<font><b/><sz val="20"/><color rgb="FF2A9D8F"/><name val="Calibri"/></font>','<font><b/><sz val="20"/><color rgb="FF2A9D8F"/><name val="Calibri"/></font>','<font><b/><sz val="20"/><color rgb="FF2A9D8F"/><name val="Calibri"/></font>','<font><sz val="9"/><color rgb="FF6B7785"/><name val="Calibri"/></font>','<font><b/><sz val="10"/><color rgb="FFFFFFFF"/><name val="Calibri"/></font>','<font><sz val="10"/><color rgb="FF6B7785"/><name val="Calibri"/></font>','<font><b/><sz val="10"/><color rgb="FF222222"/><name val="Calibri"/></font>','<font><b/><sz val="10"/><color rgb="FF222222"/><name val="Calibri"/></font>','<font><b/><sz val="10"/><color rgb="FF222222"/><name val="Calibri"/></font>','<font><sz val="10"/><color rgb="FF334155"/><name val="Calibri"/></font>','<font><b/><sz val="10"/><color rgb="FF1F3A5F"/><name val="Calibri"/></font>','<font><sz val="10"/><color rgb="FF222222"/><name val="Calibri"/></font>','<font><sz val="10"/><color rgb="FF222222"/><name val="Calibri"/></font>','<font><b/><sz val="10"/><color rgb="FF222222"/><name val="Calibri"/></font>','<font><sz val="10"/><color rgb="FF222222"/><name val="Calibri"/></font>','<font><b/><sz val="10"/><color rgb="FFB26A00"/><name val="Calibri"/></font>'];
   const fills=['<fill><patternFill patternType="none"/></fill>','<fill><patternFill patternType="gray125"/></fill>','<fill><patternFill patternType="solid"><fgColor rgb="FF1F3A5F"/></patternFill></fill>','<fill><patternFill patternType="solid"><fgColor rgb="FFEEF3F8"/></patternFill></fill>','<fill><patternFill patternType="solid"><fgColor rgb="FF2A9D8F"/></patternFill></fill>','<fill><patternFill patternType="solid"><fgColor rgb="FFDCE6F0"/></patternFill></fill>','<fill><patternFill patternType="solid"><fgColor rgb="FFFFFFFF"/></patternFill></fill>'];
-  const nf='<numFmts count="3"><numFmt numFmtId="164" formatCode="€ #,##0.00"/><numFmt numFmtId="165" formatCode="€ #,##0"/><numFmt numFmtId="166" formatCode="0%"/></numFmts>';
+  const nf='<numFmts count="4"><numFmt numFmtId="164" formatCode="€ #,##0.00"/><numFmt numFmtId="165" formatCode="€ #,##0"/><numFmt numFmtId="166" formatCode="0%"/><numFmt numFmtId="167" formatCode="0.0%"/></numFmts>';
   const xf=(font,fill,num,align,border)=>'<xf fontId="'+font+'" fillId="'+fill+'" borderId="'+(border?1:0)+'" numFmtId="'+(num||0)+'" xfId="0" applyFont="1" applyFill="1" applyBorder="1" applyAlignment="1"'+(num?' applyNumberFormat="1"':'')+'><alignment horizontal="'+(align||'left')+'" vertical="center" wrapText="1"/></xf>';
-  const xfs=[xf(0,0,0,'left',0),xf(1,2,0,'left',0),xf(2,2,0,'left',0),xf(3,3,0,'center',1),xf(4,3,164,'center',1),xf(5,3,165,'center',1),xf(6,3,165,'center',1),xf(7,3,1,'center',1),xf(8,3,0,'center',1),xf(9,4,0,'left',0),xf(10,0,0,'left',0),xf(11,0,0,'left',0),xf(12,0,166,'center',0),xf(13,0,164,'right',0),xf(14,0,0,'left',0),xf(15,5,0,'center',0),xf(16,6,0,'center',0),xf(16,3,0,'center',0),xf(18,6,164,'right',0),xf(19,6,164,'right',0),xf(20,6,0,'center',0)];
+  const xfs=[xf(0,0,0,'left',0),xf(1,2,0,'left',0),xf(2,2,0,'left',0),xf(3,3,0,'center',1),xf(4,3,164,'center',1),xf(5,3,165,'center',1),xf(6,3,165,'center',1),xf(7,3,1,'center',1),xf(8,3,0,'center',1),xf(9,4,0,'left',0),xf(10,0,0,'left',0),xf(11,0,0,'left',0),xf(12,0,166,'center',0),xf(13,0,164,'right',0),xf(14,0,0,'left',0),xf(15,5,0,'center',0),xf(16,6,0,'center',0),xf(16,3,0,'center',0),xf(18,6,164,'right',0),xf(19,6,164,'right',0),xf(20,6,0,'center',0),xf(13,0,167,'right',0)];
   return '<?xml version="1.0" encoding="UTF-8" standalone="yes"?><styleSheet xmlns="http://schemas.openxmlformats.org/spreadsheetml/2006/main">'+nf+'<fonts count="'+fonts.length+'">'+fonts.join('')+'</fonts><fills count="'+fills.length+'">'+fills.join('')+'</fills><borders count="2"><border/><border><left style="thin"><color rgb="FFD5DEE8"/></left><right style="thin"><color rgb="FFD5DEE8"/></right><top style="thin"><color rgb="FFD5DEE8"/></top><bottom style="thin"><color rgb="FFD5DEE8"/></bottom></border></borders><cellXfs count="'+xfs.length+'">'+xfs.join('')+'</cellXfs></styleSheet>';
 }
 function zipStore(files){
@@ -450,8 +451,15 @@ function dealMath(){
   const potential=avg!=null && rnDeal? avg*rnDeal : null;
   const lyCOS=num(S.last.cos), lyRN=num(S.last.rn);
   const lyADR= lyCOS!=null && lyRN? lyCOS/lyRN : null;
-  const incremental= potential!=null && lyADR!=null ? (avg-lyADR)*rnDeal : null;
-  return {avg,rooms,nights,rnDeal,potential,lyCOS,lyRN,lyADR,incremental,nSug};
+  // Gross margin as wholesaler: average B2B rate minus average suggested net, on the dates that have a suggestion
+  const ok=S.rows.filter(r=>calcRow(r));
+  const avgB2B= ok.length? ok.reduce((x,r)=>x+num(r.b2b),0)/ok.length : null;
+  const marginNight= avg!=null && avgB2B!=null ? avgB2B-avg : null;
+  const gRooms=num(S.contract.guarantee);
+  const marginGuaranteed= marginNight!=null && gRooms!=null && nights ? marginNight*gRooms*nights : null;
+  const marginAll= marginNight!=null && rnDeal ? marginNight*rnDeal : null;
+  const breakEven= avg!=null && avgB2B ? avg/avgB2B : null;
+  return {avg,rooms,nights,rnDeal,potential,lyCOS,lyRN,lyADR,nSug,avgB2B,marginNight,marginGuaranteed,marginAll,breakEven};
 }
 
 function render(){
@@ -509,11 +517,11 @@ function render(){
         <div class="field"><label>Protection vs B2C (%)</label><input id="pb2c" type="number" min="0" max="90" step="0.1" value="${esc(S.prot.b2c)}"></div>
         <div class="field"><label>Protection vs Comparable hotel (%)</label><input id="pcomp" type="number" min="0" max="90" step="0.1" value="${esc(S.prot.comp)}"></div>
       </div>
-      <p class="hint" style="margin-top:10px">Suggested net = protected B2B 60% + protected B2C 30% + protected comparable 10%. If comparable is empty, weights become B2B 67% / B2C 33%. B2B and B2C are required. The result is never below protected B2B: that rate is the floor.</p>
+      <p class="hint" style="margin-top:10px">Suggested net = protected B2B 60% + protected B2C 30% + protected comparable 10%. If comparable is empty, weights become B2B 67% / B2C 33%. B2B and B2C are required. The result is capped: it is never above protected B2B or protected B2C.</p>
     </div>
 
     <div class="card">
-      <h3>Last year with this hotel (optional)</h3>
+      <h3>Last year with this hotel (optional, for reference per night)</h3>
       <div class="grid">
         <div class="field"><label>Cost of sales last year</label><input id="lycos" type="number" min="0" step="1" value="${esc(S.last.cos)}"></div>
         <div class="field"><label>Room nights last year</label><input id="lyrn" type="number" min="0" step="1" value="${esc(S.last.rn)}"></div>
@@ -525,7 +533,9 @@ function render(){
       <div class="kpi"><span>Suggested nights ready</span><b>${m.nSug} / ${S.rows.length||0}</b></div>
       <div class="kpi"><span>Average suggested net</span><b>${m.avg==null?'-':fmtN(m.avg,c)}</b></div>
       <div class="kpi"><span>Deal potential</span><b>${m.potential==null?'-':fmtMoney(m.potential,c)}</b><div class="hint">${m.avg==null?'Needs suggested nights':(m.rooms+' rooms × '+m.nights+' contract nights × avg of '+m.nSug+' sample nights')}</div></div>
-      <div class="kpi"><span>Incremental vs last year</span><b>${m.incremental==null?'-':fmtMoney(m.incremental,c)}</b><div class="hint">${m.lyADR==null?'Add last-year cost of sales and room nights':('LY ADR '+fmtN(m.lyADR,c)+(S.last.gtee==='yes'?' · guarantee':''))}</div></div>
+      <div class="kpi"><span>Gross margin per night vs B2B</span><b>${m.marginNight==null?'-':fmtN(m.marginNight,c)}</b><div class="hint">${m.marginNight==null?'Needs suggested nights':('Guaranteed rooms '+(m.marginGuaranteed==null?'-':fmtMoney(m.marginGuaranteed,c))+' · all rooms '+(m.marginAll==null?'-':fmtMoney(m.marginAll,c))+' · assumes rooms sold at B2B')}</div></div>
+      <div class="kpi"><span>Break-even sell-through</span><b>${m.breakEven==null?'-':(m.breakEven*100).toFixed(1)+'%'}</b><div class="hint">Share of pre-bought nights to sell at B2B to recover the cost</div></div>
+      <div class="kpi"><span>Last year per night</span><b>${m.lyADR==null?'-':fmtN(m.lyADR,c)}</b><div class="hint">${m.lyADR==null||m.avg==null?'Add last-year cost of sales and room nights':('Suggested net is '+fmtN(Math.abs(m.avg-m.lyADR),c)+(m.avg<m.lyADR?' lower':' higher')+(S.last.gtee==='yes'?' · guarantee last year':''))}</div></div>
     </div>
 
     <div class="card" style="padding:0;overflow:hidden">
@@ -553,10 +563,10 @@ async function fetchOne(i){
 function tableHTML(){
   if(!S.rows.length) return '<p class="hint" style="padding:16px">Generate sample dates, or add a date by hand.</p>';
   return `<table class="t"><thead><tr>
-    <th>Date</th><th>Nights</th><th>Day</th><th class="num">B2C</th><th>B2C source</th>
-    <th class="num">B2B</th><th class="num">Comparable</th>
+    <th>Date</th><th>Nights searched</th><th>Day</th><th class="num">B2C / night</th><th>B2C source</th>
+    <th class="num">B2B / night</th><th class="num">Comparable / night</th>
     <th class="num">After prot. B2B</th><th class="num">After prot. B2C</th><th class="num">After prot. Comp</th>
-    <th class="num">Suggested net</th><th></th>
+    <th class="num">Suggested net</th><th>Rate set by</th><th></th>
   </tr></thead><tbody>${S.rows.map((r,i)=>{
     const sg=suggestRow(r);
     const day=D(r.date)==null?'':DOW[dowMon(D(r.date))];
@@ -571,7 +581,8 @@ function tableHTML(){
       <td class="num">${fmt(protOf('b2b',num(r.b2b)))}</td>
       <td class="num">${fmt(protOf('b2c',num(r.b2c)))}</td>
       <td class="num">${fmt(protOf('comp',num(r.comp)))}</td>
-      <td class="num"><b>${sg==null?'':fmt(sg)}</b>${floored(r)?' <span class="hint">floor</span>':''}</td>
+      <td class="num"><b>${sg==null?'':fmt(sg)}</b></td>
+      <td class="hint">${esc(rateSetBy(r))}</td>
       <td style="white-space:nowrap">${S.hotel?`<button class="btn sm" data-fetch="${i}" ${S.busy?'disabled':''}>Fetch B2C</button> `:''}<button class="btn sm" data-del="${i}">Remove</button></td>
     </tr>`;
   }).join('')}</tbody></table>`;
