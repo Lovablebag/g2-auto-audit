@@ -332,7 +332,7 @@ function buildPrebuyXlsx(b){
   const rowXml=Object.keys(byRow).sort((a,b)=>a-b).map(r=>'<row r="'+r+'" ht="'+(heights[r]||(r>=22?19:18))+'" customHeight="1">'+byRow[r].join('')+'</row>').join('');
   const sheetXml='<?xml version="1.0" encoding="UTF-8" standalone="yes"?>'+
     '<worksheet xmlns="http://schemas.openxmlformats.org/spreadsheetml/2006/main">'+
-    '<sheetViews><sheetView workbookViewId="0"><pane ySplit="21" topLeftCell="A22" activePane="bottomLeft" state="frozen"/></sheetView></sheetViews>'+
+    '<sheetViews><sheetView workbookViewId="0"/></sheetViews>'+
     '<cols><col min="1" max="1" width="26" customWidth="1"/><col min="2" max="2" width="14" customWidth="1"/><col min="3" max="5" width="16" customWidth="1"/><col min="6" max="9" width="18" customWidth="1"/><col min="10" max="10" width="18" customWidth="1"/></cols>'+
     '<sheetData>'+rowXml+'</sheetData>'+
     '<mergeCells count="'+merge.length+'">'+merge.map(m=>'<mergeCell ref="'+m+'"/>').join('')+'</mergeCells>'+
