@@ -1,0 +1,418 @@
+<!DOCTYPE html>
+<html lang="en">
+<head>
+<meta charset="utf-8">
+<meta name="viewport" content="width=device-width, initial-scale=1">
+<title>Cancellation Analysis · G2 Travel</title>
+<style>
+:root{--blue:#1A7DC4;--dkblue:#0F5A91;--bg:#f0f2f5;--surface:#ffffff;--border:#C0C8D8;--text:#1a1a2e;--muted:#6b7a99;--ink:#1a1a2e;--mute:#6b7a99;--line:#C0C8D8;--card:#fff;--paper:#f0f2f5;--teal:#1A7DC4}
+[data-theme="dark"]{--blue:#4AA3E0;--dkblue:#2a82c4;--bg:#0f1117;--surface:#1a1d27;--border:#2e3347;--text:#e8ecf5;--muted:#7a85a3;--ink:#e8ecf5;--mute:#7a85a3;--line:#2e3347;--card:#1a1d27;--paper:#0f1117;--teal:#4AA3E0}
+*{box-sizing:border-box}
+body{margin:0;background:var(--bg);color:var(--text);font-family:-apple-system,BlinkMacSystemFont,'Segoe UI',sans-serif;line-height:1.45;min-height:100vh}
+main{max-width:1280px;margin:0 auto;padding:28px}
+h2{font-size:1.6rem;margin:0 0 6px}
+h3{margin:0 0 10px}
+.lead{color:var(--mute);margin:0 0 20px}
+.card{background:var(--card);border:1px solid var(--line);border-radius:10px;padding:18px;margin-bottom:16px}
+.grid{display:grid;grid-template-columns:repeat(auto-fit,minmax(200px,1fr));gap:14px}
+label{display:block;font-weight:600;font-size:.88rem;margin-bottom:4px}
+input,select,button{font:inherit;color:inherit}
+input,select{width:100%;border:1px solid var(--line);border-radius:7px;padding:7px 10px;background:var(--card)}
+.btn{border:1px solid var(--line);background:var(--card);border-radius:7px;padding:8px 14px;cursor:pointer;font-weight:600}
+.btn.pri{background:var(--teal);color:#fff;border-color:var(--teal)}
+.btn:disabled{opacity:.5;cursor:not-allowed}
+.row{display:flex;gap:10px;align-items:center;flex-wrap:wrap}
+.hint{color:var(--mute);font-size:.85rem}
+.err{color:#b42318;font-weight:600}
+table{border-collapse:collapse;width:100%;font-size:.9rem}
+th,td{padding:6px 8px;border-bottom:1px solid var(--line);text-align:left}
+th{background:var(--paper);font-weight:600;color:var(--mute)}
+.kpi{display:grid;grid-template-columns:repeat(auto-fit,minmax(160px,1fr));gap:12px}
+.kpi div{background:var(--paper);border-radius:8px;padding:12px}
+.kpi b{display:block;font-size:1.3rem}
+progress{width:100%;height:10px}
+.sub{margin:18px 0 8px;font-size:1.05rem}
+.hm{table-layout:fixed;min-width:640px}
+.hm th,.hm td{text-align:center;border:1px solid var(--card);padding:7px 4px}
+.hm th{background:#1F3A5F;color:#fff}
+.hm td.k{background:var(--paper);color:var(--text);font-weight:700;text-align:left;padding-left:10px}
+.hm td.t{font-weight:700}
+.hm td.c{color:#1a1a2e}
+.hm .corner{width:200px}
+.scroll{overflow-x:auto}
+.rank td:nth-child(n+3),.rank th:nth-child(n+3){text-align:center}
+.rank th.g{background:#1F3A5F;color:#fff;text-align:center}
+.rank thead th{background:#1F3A5F;color:#fff}
+.rank td.c{color:#1a1a2e}
+.rank td:nth-child(1){text-align:center;width:46px}
+.empty{padding:26px;text-align:center;color:var(--mute)}
+</style>
+<link rel="stylesheet" href="./nav.css">
+</head>
+<body>
+<header class="header" id="g2-header" data-page="cancel"></header>
+<script src="./nav.js"></script>
+<main>
+  <h2>Cancellation Analysis</h2>
+  <p class="lead">Drop the Daily Creations CSVs to see when cancellations happen: lead time by length of stay, plus a ranking of source markets. Filter by country, master city, city and more, then download the filtered view as Excel. All processing stays in your browser.</p>
+
+  <section class="card">
+    <h3>1. Upload Daily Creations</h3>
+    <input id="files" type="file" accept=".csv,text/csv" multiple>
+    <p class="hint" id="fileInfo">Upload one or more CSV exports. Same header. Processing happens locally.</p>
+    <progress id="prog" value="0" max="100" hidden></progress>
+    <p class="err" id="loadErr"></p>
+  </section>
+
+  <section class="card" id="filtersCard" hidden>
+    <h3>2. Filters</h3>
+    <div class="grid">
+      <div><label>Country</label><select id="fCountry"></select></div>
+      <div><label>Master City</label><select id="fMc"></select></div>
+      <div><label>City</label><select id="fCity"></select></div>
+      <div><label>Property</label><select id="fProp"></select></div>
+      <div><label>Client</label><select id="fClient"></select></div>
+      <div><label>Source market</label><select id="fMkt"></select></div>
+      <div><label>Rate type</label><select id="fRate"><option>All</option><option>Flexible</option><option>Non-refundable</option></select></div>
+      <div><label>Arrival year</label><select id="fYear"></select></div>
+      <div><label>Arrivals</label><select id="fArr"><option value="arrived">Arrived so far</option><option value="all">All arrivals</option></select></div>
+    </div>
+    <p class="hint" id="dataInfo" style="margin-bottom:0"></p>
+  </section>
+
+  <section class="card" id="results" hidden>
+    <div class="row" style="justify-content:space-between">
+      <h3 id="resTitle" style="margin:0">Results</h3>
+      <button class="btn pri" id="dl">Download Excel</button>
+    </div>
+    <p class="hint" id="resSub"></p>
+    <div class="kpi" id="kpis"></div>
+
+    <h4 class="sub">Cancellation rate (share of room nights cancelled)</h4>
+    <div class="scroll"><table class="hm" id="gRate"></table></div>
+
+    <h4 class="sub">Room nights (how much each rate is based on)</h4>
+    <div class="scroll"><table class="hm" id="gNights"></table></div>
+
+    <h4 class="sub">Source markets by cancellation rate (room nights)</h4>
+    <div class="row" style="margin-bottom:8px">
+      <div style="width:200px"><label>Minimum room nights</label><input id="minRn" type="number" min="0" value="0"></div>
+      <span class="hint" id="rankInfo"></span>
+    </div>
+    <div class="scroll" style="max-height:640px;overflow-y:auto"><table class="rank" id="rank"></table></div>
+  </section>
+</main>
+<script src="https://cdnjs.cloudflare.com/ajax/libs/exceljs/4.4.0/exceljs.min.js"></script>
+<script>
+const $ = id => document.getElementById(id);
+const LT = ['0','1-3','4-7','8-14','15-30','31-60','61-90','91-180','181+'];
+const LS = ['1','2','3','4','5','6-7','8-14','15+'];
+const MONTHS = ['January','February','March','April','May','June','July','August','September','October','November','December'];
+let DATA = null;   // { rows, minC, maxC }
+let VIEW = null;   // last analysis
+
+const ltBin = v => v == null ? -1 : v <= 0 ? 0 : v <= 3 ? 1 : v <= 7 ? 2 : v <= 14 ? 3 : v <= 30 ? 4 : v <= 60 ? 5 : v <= 90 ? 6 : v <= 180 ? 7 : 8;
+const lsBin = n => n <= 0 ? -1 : n <= 5 ? n - 1 : n <= 7 ? 5 : n <= 14 ? 6 : 7;
+const fmtInt = n => Math.round(n).toLocaleString('en-US');
+const fmtPct = (n, d = 1) => (n * 100).toFixed(d) + '%';
+const fmtEur = n => '€' + Math.round(n).toLocaleString('en-US');
+const longDate = s => { const [y, m, d] = s.split('-').map(Number); return d + ' ' + MONTHS[m - 1] + ' ' + y; };
+
+/* ---------- colours (same scales as the Excel) ---------- */
+function mix(a, b, t) { return a.map((v, i) => Math.round(v + (b[i] - v) * t)); }
+const hex = h => [0, 2, 4].map(i => parseInt(h.substr(i, 2), 16));
+function rateColor(r) {
+  const lo = hex('63BE7B'), mid = hex('FFEB84'), hi = hex('F8696B');
+  const x = Math.max(0, Math.min(0.8, r));
+  const c = x <= 0.4 ? mix(lo, mid, x / 0.4) : mix(mid, hi, (x - 0.4) / 0.4);
+  return 'rgb(' + c.join(',') + ')';
+}
+function countColor(v, max) {
+  const c = mix(hex('FFFFFF'), hex('5B8BD0'), max > 0 ? v / max : 0);
+  return 'rgb(' + c.join(',') + ')';
+}
+
+/* ---------- filtering and aggregation ---------- */
+function getFilters() {
+  return {
+    country: $('fCountry').value, mc: $('fMc').value, city: $('fCity').value,
+    prop: $('fProp').value, client: $('fClient').value, mkt: $('fMkt').value,
+    rate: $('fRate').value, year: $('fYear').value, arr: $('fArr').value
+  };
+}
+const geoOk = (r, f) => (f.country === 'All' || r.country === f.country) && (f.mc === 'All' || r.mc === f.mc) && (f.city === 'All' || r.city === f.city);
+function baseOk(r, f) {
+  if (!geoOk(r, f)) return false;
+  if (f.prop !== 'All' && r.prop !== f.prop) return false;
+  if (f.client !== 'All' && r.client !== f.client) return false;
+  if (f.year !== 'All' && r.ci.slice(0, 4) !== f.year) return false;
+  if (f.arr === 'arrived' && r.ci > DATA.maxC) return false;
+  return true;
+}
+
+function analyze(f) {
+  const cells = Array.from({ length: 10 }, () => Array.from({ length: 9 }, () => ({ n: 0, c: 0 })));
+  const tot = { n: 0, c: 0, cost: 0, fn: 0, fc: 0, rn: 0, rc: 0 };
+  const mk = new Map();   // source market -> flexible / non-refundable room nights
+  let nonEur = 0, bookings = 0;
+  for (const r of DATA.rows) {
+    if (!baseOk(r, f)) continue;
+    const rt = r.nr ? 'Non-refundable' : 'Flexible';
+    if (f.rate !== 'All' && f.rate !== rt) continue;
+    const n = r.nights * r.rooms, c = r.canc ? n : 0;
+    if (f.mkt === 'All' || r.mkt === f.mkt) {
+      bookings++;
+      const li = ltBin(r.lead), si = lsBin(r.nights);
+      for (const a of (li >= 0 ? [li, 9] : [9])) for (const b of (si >= 0 ? [si, 8] : [8])) { cells[a][b].n += n; cells[a][b].c += c; }
+      tot.n += n; tot.c += c;
+      if (r.canc) { if (r.curr === 'EUR') tot.cost += r.cost; else nonEur++; }
+      if (r.nr) { tot.rn += n; tot.rc += c; } else { tot.fn += n; tot.fc += c; }
+      let m = mk.get(r.mkt); if (!m) { m = { m: r.mkt, fn: 0, fc: 0, rn: 0, rc: 0 }; mk.set(r.mkt, m); }
+      if (r.nr) { m.rn += n; m.rc += c; } else { m.fn += n; m.fc += c; }
+    }
+  }
+  return { cells, tot, mk: [...mk.values()], nonEur, bookings, f };
+}
+
+function rankMarkets(a, minRn) {
+  const nrBasis = a.f.rate === 'Non-refundable';
+  const rows = a.mk.map(m => ({ ...m, bn: nrBasis ? m.rn : m.fn, bc: nrBasis ? m.rc : m.fc }))
+    .filter(m => m.fn + m.rn > 0 && m.bn >= minRn);
+  rows.sort((x, y) => {
+    const rx = x.bn ? Math.round(x.bc / x.bn * 1e6) : 0, ry = y.bn ? Math.round(y.bc / y.bn * 1e6) : 0;
+    return (ry - rx) || (y.bn - x.bn) || x.m.localeCompare(y.m);
+  });
+  return rows;
+}
+
+/* ---------- labels ---------- */
+function scopeName(f) { return f.city !== 'All' ? f.city : f.mc !== 'All' ? f.mc : f.country !== 'All' ? f.country : 'All destinations'; }
+function periodText(f) {
+  const asOf = DATA.maxC;
+  if (f.year !== 'All') {
+    const full = f.year + '-12-31';
+    const end = f.arr === 'arrived' && asOf < full ? asOf : full;
+    return 'arrivals 1 January to ' + longDate(end);
+  }
+  return f.arr === 'arrived' ? 'all arrivals up to ' + longDate(asOf) : 'all arrivals';
+}
+
+/* ---------- rendering ---------- */
+function fillSelect(sel, values, keep) {
+  const cur = keep ? sel.value : 'All';
+  sel.innerHTML = '';
+  for (const v of ['All', ...values]) { const o = document.createElement('option'); o.value = v; o.textContent = v; sel.appendChild(o); }
+  sel.value = values.includes(cur) || cur === 'All' ? cur : 'All';
+}
+const uniq = (rows, key) => [...new Set(rows.map(r => r[key]))].filter(Boolean).sort((a, b) => a.localeCompare(b, 'en', { sensitivity: 'base' }));
+
+function refreshOptions(from) {
+  // from: -1 everything, 0 country changed, 1 master city changed, 2 city (or anything below) changed
+  if (from < 0) fillSelect($('fCountry'), uniq(DATA.rows, 'country'), false);
+  const country = $('fCountry').value;
+  const inCountry = DATA.rows.filter(r => country === 'All' || r.country === country);
+  if (from <= 0) fillSelect($('fMc'), uniq(inCountry, 'mc'), false);
+  const mc = $('fMc').value;
+  if (from <= 1) fillSelect($('fCity'), uniq(inCountry.filter(r => mc === 'All' || r.mc === mc), 'city'), false);
+  const geo = DATA.rows.filter(r => geoOk(r, getFilters()));
+  fillSelect($('fProp'), uniq(geo, 'prop'), true);
+  fillSelect($('fClient'), uniq(geo, 'client'), true);
+  fillSelect($('fMkt'), uniq(geo, 'mkt'), true);
+}
+
+function heatTable(el, a, kind) {
+  const f = a.cells; let max = 0;
+  if (kind === 'n') for (let i = 0; i < 9; i++) for (let j = 0; j < 8; j++) max = Math.max(max, f[i][j].n);
+  let h = '<thead><tr><th class="corner">Lead time (days) ↓ / Nights →</th>' + LS.map(x => '<th>' + x + '</th>').join('') + '<th>All</th></tr></thead><tbody>';
+  for (let i = 0; i < 10; i++) {
+    const tr = i === 9;
+    h += '<tr><td class="k">' + (tr ? 'All' : LT[i]) + '</td>';
+    for (let j = 0; j < 9; j++) {
+      const x = f[i][j], inBody = i < 9 && j < 8;
+      let txt, style = '';
+      if (kind === 'rate') { txt = x.n ? fmtPct(x.c / x.n, 0) : ''; if (inBody && x.n) style = 'background:' + rateColor(x.c / x.n); }
+      else { txt = x.n ? fmtInt(x.n) : '-'; if (inBody) style = 'background:' + countColor(x.n, max); }
+      h += '<td class="' + (inBody ? 'c' : 't') + '" style="' + style + '">' + txt + '</td>';
+    }
+    h += '</tr>';
+  }
+  el.innerHTML = h + '</tbody>';
+}
+
+function renderRank(a) {
+  const minRn = Math.max(0, Number($('minRn').value) || 0);
+  const rows = rankMarkets(a, minRn);
+  const nrBasis = a.f.rate === 'Non-refundable';
+  $('rankInfo').textContent = (nrBasis ? 'Ranked by non-refundable rate' : 'Ranked by flexible rate') + ' · ' + rows.length + ' markets';
+  const cell = (n, c, show) => show && n ? ['<td>' + fmtInt(n) + '</td>', '<td>' + fmtInt(c) + '</td>', '<td class="c" style="background:' + rateColor(c / n) + '">' + fmtPct(c / n) + '</td>'] : ['<td></td>', '<td></td>', '<td></td>'];
+  let h = '<thead><tr><th class="g" colspan="2"></th><th class="g" colspan="3">Flexible</th><th class="g" colspan="3">Non-refundable</th></tr>' +
+    '<tr><th>#</th><th>Source market</th><th>Room nights</th><th>Cancelled</th><th>Cancel %</th><th>Room nights</th><th>Cancelled</th><th>Cancel %</th></tr></thead><tbody>';
+  rows.forEach((m, i) => { h += '<tr><td>' + (i + 1) + '</td><td>' + esc(m.m) + '</td>' + cell(m.fn, m.fc, true).join('') + cell(m.rn, m.rc, true).join('') + '</tr>'; });
+  if (!rows.length) h += '<tr><td colspan="8" class="empty">No markets match.</td></tr>';
+  $('rank').innerHTML = h + '</tbody>';
+  return rows;
+}
+const esc = s => String(s).replace(/[&<>"]/g, c => ({ '&': '&amp;', '<': '&lt;', '>': '&gt;', '"': '&quot;' }[c]));
+
+function render() {
+  if (!DATA) return;
+  const f = getFilters();
+  const a = analyze(f); VIEW = a;
+  const t = a.tot;
+  $('results').hidden = false;
+  $('resTitle').textContent = scopeName(f) + ' · ' + (f.rate === 'All' ? 'all rates' : f.rate.toLowerCase());
+  $('resSub').textContent = 'Room nights, ' + periodText(f) + '. ' + fmtInt(a.bookings) + ' bookings.' + (a.nonEur ? ' ' + a.nonEur + ' cancelled bookings not in EUR are left out of the cost.' : '');
+  if (!t.n) { $('kpis').innerHTML = '<div class="empty" style="grid-column:1/-1">No bookings for these filters.</div>'; $('gRate').innerHTML = ''; $('gNights').innerHTML = ''; $('rank').innerHTML = ''; $('rankInfo').textContent = ''; $('dl').disabled = true; return; }
+  $('dl').disabled = false;
+  const flexShow = f.rate !== 'Non-refundable', nrShow = f.rate !== 'Flexible';
+  const k = (l, v) => '<div><span class="hint">' + l + '</span><b>' + v + '</b></div>';
+  $('kpis').innerHTML = k('Room nights', fmtInt(t.n)) + k('Cancelled room nights', fmtInt(t.c)) + k('Cancellation rate', fmtPct(t.c / t.n)) + k('Cancelled cost EUR', fmtEur(t.cost)) +
+    k('Flexible: rate', flexShow && t.fn ? fmtPct(t.fc / t.fn) : '–') + k('Non-refundable: rate', nrShow && t.rn ? fmtPct(t.rc / t.rn) : '–');
+  heatTable($('gRate'), a, 'rate');
+  heatTable($('gNights'), a, 'n');
+  renderRank(a);
+}
+
+/* ---------- Excel (same layout as the Paris Lead Time x Length of Stay file, values only) ---------- */
+async function downloadXlsx() {
+  const a = VIEW, f = a.f, t = a.tot;
+  const wb = new ExcelJS.Workbook();
+  const ar = (o) => Object.assign({ name: 'Arial', size: 11 }, o || {});
+  const navy = 'FF1F3A5F', grey = 'FFF2F2F2';
+  const solid = c => ({ type: 'pattern', pattern: 'solid', fgColor: { argb: c } });
+  const scale3 = { type: 'colorScale', cfvo: [{ type: 'num', value: 0 }, { type: 'num', value: 0.4 }, { type: 'num', value: 0.8 }], color: [{ argb: 'FF63BE7B' }, { argb: 'FFFFEB84' }, { argb: 'FFF8696B' }] };
+
+  const ws = wb.addWorksheet('Heatmap', { views: [{ showGridLines: false }], pageSetup: { orientation: 'landscape', fitToPage: true, fitToWidth: 1, fitToHeight: 1 } });
+  ws.getColumn(1).width = 32; for (let c = 2; c <= 10; c++) ws.getColumn(c).width = 10;
+  ws.getCell('A1').value = scopeName(f) + ' cancellations: lead time × length of stay'; ws.getCell('A1').font = ar({ bold: true, size: 14 });
+  ws.getCell('A2').value = 'Room nights, ' + periodText(f) + '.'; ws.getCell('A2').font = ar({ color: { argb: 'FF555555' } });
+  const filt = [['Country', f.country], ['Master city', f.mc], ['City', f.city], ['Property', f.prop], ['Client', f.client], ['Source market', f.mkt], ['Rate type', f.rate]];
+  filt.forEach(([l, v], i) => {
+    const r = 3 + i;
+    ws.getCell(r, 1).value = l; ws.getCell(r, 1).font = ar({ bold: true });
+    ws.getCell(r, 2).value = v; ws.getCell(r, 2).font = ar(); ws.mergeCells(r, 2, r, 7);
+  });
+  const kStart = 3 + filt.length + 1;
+  const flexShow = f.rate !== 'Non-refundable', nrShow = f.rate !== 'Flexible';
+  const kp = [['Room nights', t.n, '#,##0'], ['Cancelled room nights', t.c, '#,##0'], ['Cancellation rate', t.n ? t.c / t.n : null, '0.0%'], ['Cancelled cost EUR', t.cost, '€#,##0'],
+    ['Flexible: rate', flexShow && t.fn ? t.fc / t.fn : null, '0.0%'], ['Non-refundable: rate', nrShow && t.rn ? t.rc / t.rn : null, '0.0%']];
+  kp.forEach(([l, v, fmt], i) => {
+    const r = kStart + i;
+    ws.getCell(r, 1).value = l; ws.getCell(r, 1).font = ar({ bold: true });
+    const c = ws.getCell(r, 2); c.value = v; c.numFmt = fmt; c.font = ar({ bold: true, size: 12 }); c.alignment = { horizontal: 'right' };
+    ws.mergeCells(r, 2, r, 3);
+    for (let j = 1; j <= 3; j++) ws.getCell(r, j).fill = solid(grey);
+  });
+  const grid = (top, title, kind) => {
+    ws.getCell(top, 1).value = title; ws.getCell(top, 1).font = ar({ bold: true, size: 12 });
+    const h = top + 1;
+    ['Lead time (days) ↓ / Nights →', ...LS, 'All'].forEach((x, j) => {
+      const c = ws.getCell(h, j + 1); c.value = x; c.font = ar({ bold: true, color: { argb: 'FFFFFFFF' } }); c.fill = solid(navy); c.alignment = { horizontal: 'center' };
+      c.border = { top: { style: 'thin', color: { argb: 'FFFFFFFF' } }, bottom: { style: 'thin', color: { argb: 'FFFFFFFF' } }, left: { style: 'thin', color: { argb: 'FFFFFFFF' } }, right: { style: 'thin', color: { argb: 'FFFFFFFF' } } };
+    });
+    for (let i = 0; i < 10; i++) {
+      const r = h + 1 + i, isAll = i === 9;
+      const lc = ws.getCell(r, 1); lc.value = isAll ? 'All' : LT[i]; lc.font = ar({ bold: true });
+      for (let j = 0; j < 9; j++) {
+        const x = a.cells[i][j], c = ws.getCell(r, j + 2);
+        if (kind === 'rate') { c.value = x.n ? x.c / x.n : null; c.numFmt = '0%'; }
+        else { c.value = x.n; c.numFmt = '#,##0;-#,##0;-'; }
+        c.font = ar({ bold: isAll || j === 8 }); c.alignment = { horizontal: 'center' };
+      }
+    }
+    const ref = 'B' + (h + 1) + ':I' + (h + 9);
+    ws.addConditionalFormatting({ ref, rules: [kind === 'rate' ? Object.assign({ priority: 1 }, scale3) :
+      { type: 'colorScale', priority: 2, cfvo: [{ type: 'min' }, { type: 'max' }], color: [{ argb: 'FFFFFFFF' }, { argb: 'FF5B8BD0' }] }] });
+    return h + 10;
+  };
+  const afterFirst = grid(kStart + kp.length + 1, 'Cancellation rate (share of room nights cancelled)', 'rate');
+  grid(afterFirst, 'Room nights (how much each rate is based on)', 'n');
+
+  const sm = wb.addWorksheet('Source markets', { views: [{ showGridLines: false, state: 'frozen', xSplit: 2, ySplit: 7 }], pageSetup: { fitToPage: true, fitToWidth: 1, fitToHeight: 0, printTitlesRow: '6:7' } });
+  [6, 34, 14, 13, 11, 14, 13, 11].forEach((w, i) => sm.getColumn(i + 1).width = w);
+  const minRn = Math.max(0, Number($('minRn').value) || 0);
+  const rows = rankMarkets(a, minRn);
+  sm.getCell('A1').value = 'Source markets by cancellation rate (room nights)'; sm.getCell('A1').font = ar({ bold: true, size: 14 });
+  sm.getCell('A2').value = 'Follows the filters shown on the Heatmap sheet.'; sm.getCell('A2').font = ar({ color: { argb: 'FF555555' } });
+  sm.getCell('A4').value = 'Minimum room nights'; sm.getCell('A4').font = ar({ bold: true }); sm.mergeCells('A4:B4');
+  sm.getCell('C4').value = minRn; sm.getCell('C4').font = ar();
+  sm.getCell('A5').value = (f.rate === 'Non-refundable' ? 'Ranked by non-refundable rate' : 'Ranked by flexible rate') + ' | Country: ' + f.country + ' | Master city: ' + f.mc + ' | City: ' + f.city + ' | Property: ' + f.prop + ' | Client: ' + f.client + ' | Source market: ' + f.mkt;
+  sm.getCell('A5').font = ar({ italic: true });
+  const hd = (r, c, v) => { const x = sm.getCell(r, c); x.value = v; x.font = ar({ bold: true, color: { argb: 'FFFFFFFF' } }); x.fill = solid(navy); x.alignment = { horizontal: 'center', vertical: 'center', wrapText: true }; };
+  for (let c = 1; c <= 8; c++) { hd(6, c, null); }
+  hd(6, 3, 'Flexible'); hd(6, 6, 'Non-refundable'); sm.mergeCells('C6:E6'); sm.mergeCells('F6:H6');
+  ['#', 'Source market', 'Room nights', 'Cancelled', 'Cancel %', 'Room nights', 'Cancelled', 'Cancel %'].forEach((x, i) => hd(7, i + 1, x));
+  rows.forEach((m, i) => {
+    const r = 8 + i;
+    const put = (c, v, fmt, al) => { const x = sm.getCell(r, c); x.value = v; x.numFmt = fmt; x.font = ar(); if (al) x.alignment = { horizontal: 'center' }; };
+    put(1, i + 1, '#,##0', true); put(2, m.m, '#,##0', false);
+    const fl = f.rate !== 'Non-refundable' && m.fn, nr = f.rate !== 'Flexible' && m.rn;
+    put(3, fl ? m.fn : null, '#,##0', true); put(4, fl ? m.fc : null, '#,##0', true); put(5, fl ? m.fc / m.fn : null, '0.0%', true);
+    put(6, nr ? m.rn : null, '#,##0', true); put(7, nr ? m.rc : null, '#,##0', true); put(8, nr ? m.rc / m.rn : null, '0.0%', true);
+  });
+  if (rows.length) for (const col of ['E', 'H']) sm.addConditionalFormatting({ ref: col + '8:' + col + (7 + rows.length), rules: [Object.assign({ priority: col === 'E' ? 3 : 4 }, scale3)] });
+
+  const buf = await wb.xlsx.writeBuffer();
+  const blob = new Blob([buf], { type: 'application/vnd.openxmlformats-officedocument.spreadsheetml.sheet' });
+  const url = URL.createObjectURL(blob);
+  const link = document.createElement('a');
+  const yr = f.year === 'All' ? 'all-years' : f.year;
+  link.href = url; link.download = 'Cancellation_' + scopeName(f).replace(/[^A-Za-z0-9]+/g, '_') + '_' + yr + '.xlsx';
+  link.click();
+  setTimeout(() => URL.revokeObjectURL(url), 5000);
+}
+
+/* ---------- loading ---------- */
+$('files').onchange = async (e) => {
+  const files = [...e.target.files];
+  if (!files.length) return;
+  $('loadErr').textContent = '';
+  $('prog').hidden = false; $('prog').value = 10;
+  let worker;
+  try {
+    worker = new Worker(URL.createObjectURL(new Blob([await (await fetch('./cancellation-worker.js')).text()], { type: 'text/javascript' })));
+  } catch (err) { $('loadErr').textContent = 'Could not start the file reader.'; return; }
+  worker.onerror = () => { $('loadErr').textContent = 'Could not read these files. Check they are Daily Creations CSVs.'; $('prog').hidden = true; };
+  worker.onmessage = (ev) => {
+    const d = ev.data;
+    if (d.type === 'progress') { $('prog').value = d.pct; $('fileInfo').textContent = 'Reading… ' + d.total.toLocaleString() + ' rows'; }
+    if (d.type === 'done') {
+      worker.terminate(); $('prog').hidden = true;
+      if (!d.rows.length || d.maxC === '0000') { $('loadErr').textContent = 'No bookings found. Check these are Daily Creations CSVs (Booking ID, Country, Master City, Status…).'; return; }
+      DATA = { rows: d.rows, minC: d.minC, maxC: d.maxC };
+      $('fileInfo').textContent = d.total.toLocaleString() + ' rows read from ' + files.length + ' file' + (files.length > 1 ? 's' : '') + '.';
+      $('dataInfo').textContent = fmtInt(d.rows.length) + ' bookings created ' + d.minC + ' to ' + d.maxC + '. "Arrived so far" counts stays with check-in up to ' + d.maxC + '.';
+      const years = [...new Set(d.rows.map(r => r.ci.slice(0, 4)).filter(y => /^\d{4}$/.test(y)))].sort();
+      const yEl = $('fYear'); yEl.innerHTML = '';
+      for (const y of ['All', ...years]) { const o = document.createElement('option'); o.value = y; o.textContent = y === 'All' ? 'All years' : y; yEl.appendChild(o); }
+      yEl.value = years.includes(d.maxC.slice(0, 4)) ? d.maxC.slice(0, 4) : 'All';
+      refreshOptions(-1);
+      $('filtersCard').hidden = false;
+      render();
+    }
+  };
+  worker.postMessage({ files });
+};
+
+$('fCountry').onchange = () => { refreshOptions(0); render(); };
+$('fMc').onchange = () => { refreshOptions(1); render(); };
+$('fCity').onchange = () => { refreshOptions(2); render(); };
+['fProp', 'fClient', 'fMkt', 'fRate', 'fYear', 'fArr'].forEach(id => $(id).onchange = render);
+$('minRn').oninput = () => { if (VIEW) renderRank(VIEW); };
+$('dl').onclick = () => downloadXlsx().catch(err => { $('loadErr').textContent = 'Excel download failed: ' + err.message; });
+</script>
+<script>
+(function(){
+  var btn=document.getElementById('dark-toggle');
+  var root=document.documentElement;
+  var dark=localStorage.getItem('aa-dark')==='1';
+  function apply(d){
+    if(d){ root.setAttribute('data-theme','dark'); btn.textContent='☀️ Light'; }
+    else { root.removeAttribute('data-theme'); btn.textContent='🌙 Dark'; }
+  }
+  apply(dark);
+  btn.addEventListener('click',function(){ dark=!dark; localStorage.setItem('aa-dark',dark?'1':'0'); apply(dark); });
+})();
+</script>
+</body>
+</html>
