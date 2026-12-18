@@ -10,7 +10,8 @@
     { key: 'rates',  label: 'Live Rates',          href: './rates.html'  },
     { key: 'uuid',   label: 'Property UUID',       href: './uuid.html'   },
     { key: 'prebuy', label: 'Pre-buy Price Check', href: './prebuy.html' },
-    { key: 'period', label: 'Period Compare',      href: './period.html' }
+    { key: 'period', label: 'Period Compare',      href: './period.html' },
+    { key: 'cancel', label: 'Cancellation Analysis', href: './cancellation.html' }
   ];
   var header = document.getElementById('g2-header');
   if (!header) return;
