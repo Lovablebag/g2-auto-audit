@@ -80,7 +80,7 @@ const BASIS = [
 ];
 
 const S = {
-  hotelQuery:'', hotel:null, hits:null,
+  hotelQuery:'', b2bQuery:'', hotel:null, hits:null,
   currency:'EUR', basis:'cheapest', country:'', city:'', nat:'IT', b2bHotel:null, b2bHits:null, compQuery:'', compHotel:null, compHits:null, sample:null, sampleKey:'',
   prot:{b2b:15,b2c:20,comp:15},
   contract:{start:'',end:'',trialStart:'',trialEnd:'',rooms:10, guarantee:''},
@@ -221,8 +221,8 @@ function nameTries(name){
 }
 async function findLive(kind){
   if((S.country||'').length!==2){ S.msg='Enter a 2-letter country code. Live Rates needs it, for example NL.'; S.msgk='warn'; render(); return; }
-  const name=kind==='comp'?(S.compQuery||'').trim():((S.hotel&&S.hotel.name)||S.hotelQuery||'').trim();
-  if(!name){ S.msg=kind==='comp'?'Type a comparable hotel name.':'Pick or type the hotel first.'; S.msgk='warn'; render(); return; }
+  const name=kind==='comp'?(S.compQuery||'').trim():(S.b2bQuery||'').trim();
+  if(!name){ S.msg=kind==='comp'?'Type a comparable hotel name.':'Type the B2B hotel name.'; S.msgk='warn'; render(); return; }
   S.busy=true; S.msg='Searching Live Rates in '+S.country+'…'; S.msgk=''; render();
   try{
     let hits=[], used='';
@@ -379,7 +379,7 @@ async function fetchLive(kind){
   const hotel=kind==='comp'?S.compHotel:S.b2bHotel;
   const key=kind==='comp'?'comp':'b2b';
   if(!hotel){ S.msg='Pick the Live Rates hotel first.'; S.msgk='warn'; render(); return; }
-  if(!S.rows.length){ S.msg='Fetch the sample nights first.'; S.msgk='warn'; render(); return; }
+  if(!S.rows.length){ S.msg='Generate the sample dates first.'; S.msgk='warn'; render(); return; }
   S.busy=true; S.msg='Fetching '+(kind==='comp'?'comparable':'B2B')+'…'; S.msgk=''; render();
   let done=0, filled=0;
   const one=async r=>{
@@ -403,11 +403,11 @@ async function fetchLive(kind){
 async function searchHotel(){
   const q=S.hotelQuery.trim();
   if(!q){ S.msg='Type a hotel name and city.'; S.msgk='warn'; render(); return; }
-  const dates=fetchDates();
-  if(!dates.length){ S.msg='Set a contract start and end that includes future dates.'; S.msgk='warn'; render(); return; }
+  const firstDate=S.rows.length ? S.rows.map(r=>r.date).filter(Boolean).sort()[0] : ((fetchDates()[0]||{}).date);
+  if(!firstDate){ S.msg='Set a contract start and end that includes future dates, or add a date.'; S.msgk='warn'; render(); return; }
   S.busy=true; S.msg='Searching Google Hotels…'; S.msgk=''; render();
   try{
-    const j=await gCall({mode:'search', q, checkin:dates[0].date, checkout:iso(D(dates[0].date)+DAY), currency:S.currency});
+    const j=await gCall({mode:'search', q, checkin:firstDate, checkout:iso(D(firstDate)+DAY), currency:S.currency});
     S.hits=j.results||[];
     S.msg=S.hits.length? S.hits.length+' hotels found. Pick one.':'No hotel matched that name.';
     S.msgk=S.hits.length?'ok':'warn';
@@ -417,28 +417,28 @@ async function searchHotel(){
 
 async function fetchRates(){
   if(!S.hotel) return;
-  const dates=fetchDates();
-  if(!dates.length){ S.msg='Set contract dates first.'; S.msgk='warn'; render(); return; }
-  S.busy=true; S.rows=[]; render();
-  const found=[], missing=[];
-  let done=0, failed=null;
-  const one=async d=>{
+  if(!S.rows.length){ S.msg='Generate the sample dates first.'; S.msgk='warn'; render(); return; }
+  const todo=S.rows.map((r,i)=>i).filter(i=>S.rows[i].date && num(S.rows[i].b2c)==null);
+  if(!todo.length){ S.msg='Every date already has a B2C rate.'; S.msgk='ok'; render(); return; }
+  S.busy=true; S.msg='Fetching B2C… 0 of '+todo.length; S.msgk=''; render();
+  let done=0, filled=0, failed=null;
+  const one=async i=>{
+    const r=S.rows[i], n=r.nights||1;
     try{
-      const j=await gCall({mode:'prices', token:S.hotel.token, q:S.hotel.name||S.hotelQuery, checkin:d.date, checkout:iso(D(d.date)+(d.nights||1)*DAY), currency:S.currency});
+      const j=await gCall({mode:'prices', token:S.hotel.token, q:S.hotel.name||S.hotelQuery, checkin:r.date, checkout:iso(D(r.date)+n*DAY), currency:S.currency});
       const best=pickPrice(j);
-      if(best) found.push({date:d.date, nights:d.nights||1, b2c:best.perNight, b2cSrc:(best.source||'')+' ('+(j.provider||'Google')+')', b2b:'', b2bSrc:'', comp:'', compSrc:'', blank:false});
-      else missing.push(d);
-    }catch(e){ failed=e.message; missing.push(d); }
-    done++; S.msg='Fetching B2C… '+done+' of '+dates.length; S.msgk=''; const el=$('#status'); if(el) el.textContent=S.msg;
+      if(best){ r.b2c=best.perNight; r.b2cSrc=(best.source||'')+' ('+(j.provider||'Google')+')'; r.blank=false; filled++; }
+    }catch(e){ failed=e.message; }
+    done++; const el=$('#status'); if(el) el.textContent='Fetching B2C… '+done+' of '+todo.length;
   };
-  for(let i=0;i<dates.length;i+=4) await Promise.all(dates.slice(i,i+4).map(one));
-  const blanks=missing.map(d=>({date:d.date,nights:d.nights||1,b2c:'',b2cSrc:'',b2b:'',b2bSrc:'',comp:'',compSrc:'',blank:true}));
-  S.rows=found.concat(blanks).sort((a,b)=>a.date.localeCompare(b.date));
+  for(let k=0;k<todo.length;k+=4) await Promise.all(todo.slice(k,k+4).map(one));
   S.busy=false;
-  S.msg='B2C filled on '+found.length+' of '+dates.length+' dates'+(missing.length?'. Blank dates need a rate typed in.':'')+(failed && !found.length? ' ('+failed+')':'');
-  S.msgk=found.length?'ok':(failed?'err':'warn');
+  S.msg='B2C filled on '+filled+' of '+todo.length+' dates'+(filled<todo.length?'. Blank dates can be typed in by hand.':'.')+(failed&&!filled?' ('+failed+')':'');
+  S.msgk=filled?'ok':(failed?'err':'warn');
   render();
 }
+
+function clearRates(r){ r.b2c=''; r.b2cSrc=''; r.b2b=''; r.b2bSrc=''; r.comp=''; r.compSrc=''; r.blank=true; }
 
 function dealMath(){
   const ready=suggestedList();
@@ -461,12 +461,11 @@ function render(){
   $('#app').innerHTML=`
   <section>
     <h2>Pre-buy Price Check</h2>
-    <p class="lead">Find the hotel and pull 24 sample stays across the first 12 contract months: 12 of 1 night, 10 of 2 nights, 2 of 3 nights, on random days. B2C comes from Google. B2B, and an optional comparable hotel, come from Live Rates. Suggested net never goes under the protected B2B rate.</p>
 
     <div class="card">
       <h3>Hotel &amp; contract</h3>
       <div class="grid">
-        <div class="field" style="grid-column:span 2"><label>Hotel name</label><input id="hq" type="text" value="${esc(S.hotelQuery)}" placeholder="Hotel name and city"></div>
+        <div class="field" style="grid-column:span 2"><label>B2C hotel name (Google)</label><input id="hq" type="text" value="${esc(S.hotelQuery)}" placeholder="Hotel name and city"></div>
         <div class="field"><label>Currency</label><select id="cur">${CUR.map(x=>`<option ${x===S.currency?'selected':''}>${x}</option>`).join('')}</select></div>
         <div class="field"><label>Country</label><input id="cc" maxlength="2" value="${esc(S.country)}" placeholder="NL"></div>
         <div class="field"><label>City for B2B</label><input id="city" value="${esc(S.city||'')}" placeholder="Hoofddorp"></div>
@@ -481,8 +480,14 @@ function render(){
       </div>
       <p class="hint" style="margin-top:10px">24 sample stays in the first 12 months: 12 × 1 night, 10 × 2 nights, 2 × 3 nights.${S.hotel? ' Selected: <span class="picked">'+esc(S.hotel.name)+'</span>.':''}${S.b2bHotel? ' B2B: <span class="picked">'+esc(S.b2bHotel.name)+'</span>.':''}${S.compHotel? ' Comparable: <span class="picked">'+esc(S.compHotel.name)+'</span>.':''}</p>
       <div class="row" style="margin-top:12px">
-        <button class="btn pri" id="find" ${S.busy?'disabled':''}>Find hotel</button>
-        <button class="btn" id="pull" ${S.busy||!S.hotel?'disabled':''}>Fetch B2C</button>
+        <button class="btn pri" id="gen" ${S.busy?'disabled':''}>Generate sample dates</button>
+      </div>
+      <div class="row" style="margin-top:10px">
+        <button class="btn" id="find" ${S.busy?'disabled':''}>Find B2C hotel</button>
+        <button class="btn" id="pull" ${S.busy||!S.hotel||!S.rows.length?'disabled':''}>Fetch B2C (API)</button>
+      </div>
+      <div class="row" style="margin-top:10px">
+        <div class="field" style="flex:1"><label>B2B hotel (Live Rates)</label><input id="b2bq" value="${esc(S.b2bQuery)}" placeholder="Name as it appears in Live Rates"></div>
         <button class="btn" id="findb2b" ${S.busy?'disabled':''}>Find B2B hotel</button>
         <button class="btn" id="pullb2b" ${S.busy||!S.b2bHotel||!S.rows.length?'disabled':''}>Fetch B2B</button>
       </div>
@@ -525,8 +530,7 @@ function render(){
 
     <div class="card" style="padding:0;overflow:hidden">
       <div style="padding:14px 16px 8px;display:flex;justify-content:space-between;gap:12px;flex-wrap:wrap;align-items:end">
-        <div><h3>Sample nights</h3>
-        <p class="hint">Change a date or the stay length if a night is closed. B2C is fetched again. Deal potential uses the average of ready sample nights, times rooms per night, times the full contract length.</p></div>
+        <div><h3>Sample nights</h3></div>
         <button class="btn sm" id="download">Download Excel</button><button class="btn sm" id="adddate">Add date</button></div>
       <div class="scroll">${tableHTML()}</div>
     </div>
@@ -547,7 +551,7 @@ async function fetchOne(i){
 }
 
 function tableHTML(){
-  if(!S.rows.length) return '<p class="hint" style="padding:16px">Find the hotel and fetch B2C, or add a date by hand.</p>';
+  if(!S.rows.length) return '<p class="hint" style="padding:16px">Generate sample dates, or add a date by hand.</p>';
   return `<table class="t"><thead><tr>
     <th>Date</th><th>Nights</th><th>Day</th><th class="num">B2C</th><th>B2C source</th>
     <th class="num">B2B</th><th class="num">Comparable</th>
@@ -568,7 +572,7 @@ function tableHTML(){
       <td class="num">${fmt(protOf('b2c',num(r.b2c)))}</td>
       <td class="num">${fmt(protOf('comp',num(r.comp)))}</td>
       <td class="num"><b>${sg==null?'':fmt(sg)}</b>${floored(r)?' <span class="hint">floor</span>':''}</td>
-      <td><button class="btn sm" data-del="${i}">Remove</button></td>
+      <td style="white-space:nowrap">${S.hotel?`<button class="btn sm" data-fetch="${i}" ${S.busy?'disabled':''}>Fetch B2C</button> `:''}<button class="btn sm" data-del="${i}">Remove</button></td>
     </tr>`;
   }).join('')}</tbody></table>`;
 }
@@ -576,7 +580,7 @@ function tableHTML(){
 function readForm(){
   const g=id=>document.getElementById(id);
   if(!g('hq')) return;
-  S.hotelQuery=g('hq').value;
+  S.hotelQuery=g('hq').value; if(g('b2bq')) S.b2bQuery=g('b2bq').value;
   S.currency=g('cur').value; S.country=(g('cc').value||'').trim().toUpperCase(); S.city=g('city')?g('city').value.trim():''; S.nat=(g('nat').value||'').trim().toUpperCase(); if(g('compq')) S.compQuery=g('compq').value;
   S.basis=g('basis').value;
   S.contract.start=g('cs').value; S.contract.end=g('ce').value;
@@ -588,7 +592,18 @@ function readForm(){
 
 function bind(){
   document.getElementById('find').onclick=()=>{readForm();searchHotel();};
-  document.getElementById('pull').onclick=()=>{readForm();fetchDates(true);fetchRates();};
+  document.getElementById('pull').onclick=()=>{readForm();fetchRates();};
+  const gn=document.getElementById('gen');
+  if(gn) gn.onclick=()=>{
+    readForm();
+    const has=S.rows.some(r=>num(r.b2c)!=null||num(r.b2b)!=null||num(r.comp)!=null);
+    if(has && !confirm('Replace the current dates and the rates already filled in?')) return;
+    const d=fetchDates(true);
+    if(!d.length){ S.msg='Set a contract start and end that includes future dates.'; S.msgk='warn'; render(); return; }
+    S.rows=d.map(x=>({date:x.date,nights:x.nights||1,b2c:'',b2cSrc:'',b2b:'',b2bSrc:'',comp:'',compSrc:'',blank:true}));
+    S.msg=S.rows.length+' sample dates ready.'; S.msgk='ok'; render();
+  };
+  document.querySelectorAll('[data-fetch]').forEach(b=>b.onclick=()=>{ readForm(); fetchOne(+b.dataset.fetch); });
   const fb=document.getElementById('findb2b'); if(fb) fb.onclick=()=>{readForm();findLive('b2b');};
   const pb=document.getElementById('pullb2b'); if(pb) pb.onclick=()=>{readForm();fetchLive('b2b');};
   const fc=document.getElementById('findcomp'); if(fc) fc.onclick=()=>{readForm();findLive('comp');};
@@ -604,7 +619,7 @@ function bind(){
   document.querySelectorAll('[data-b2b]').forEach(b=>b.onclick=()=>{ S.b2bHotel=S.b2bHits[+b.dataset.b2b]; S.b2bHits=null; S.msg='B2B hotel set to '+S.b2bHotel.name+'.'; S.msgk='ok'; render(); });
   document.querySelectorAll('[data-comp]').forEach(b=>b.onclick=()=>{ S.compHotel=S.compHits[+b.dataset.comp]; S.compHits=null; S.compQuery=S.compHotel.name; S.msg='Comparable set to '+S.compHotel.name+'.'; S.msgk='ok'; render(); });
   document.querySelectorAll('[data-use]').forEach(b=>b.onclick=()=>{
-    S.hotel=S.hits[+b.dataset.use]; S.hits=null; const g=guessPlace(S.hotel); if(g.country) S.country=g.country; if(g.city && !S.city) S.city=g.city; S.msg='Hotel set to '+S.hotel.name+(S.country?' · '+S.country:'')+'. Fetch B2C next.'; S.msgk='ok'; render();
+    S.hotel=S.hits[+b.dataset.use]; S.hits=null; if(!S.b2bQuery) S.b2bQuery=S.hotel.name||''; const g=guessPlace(S.hotel); if(g.country) S.country=g.country; if(g.city && !S.city) S.city=g.city; S.msg='Hotel set to '+S.hotel.name+(S.country?' · '+S.country:'')+'. Fetch B2C next.'; S.msgk='ok'; render();
   });
   document.querySelectorAll('[data-del]').forEach(b=>b.onclick=()=>{
     S.rows.splice(+b.dataset.del,1); render();
@@ -613,20 +628,19 @@ function bind(){
     inp.addEventListener('change',()=>{
       const i=+inp.dataset.date;
       S.rows[i].date=inp.value;
-      S.rows[i].b2c=''; S.rows[i].b2cSrc=''; S.rows[i].b2b=''; S.rows[i].blank=true;
-      if(S.hotel && inp.value) fetchOne(i);
-      else render();
+      clearRates(S.rows[i]);
+      render();
     });
   });
   document.querySelectorAll('input[data-nights]').forEach(inp=>{
     inp.addEventListener('change',()=>{
       const i=+inp.dataset.nights;
       S.rows[i].nights=Math.max(1, Number(inp.value)||1);
-      S.rows[i].b2c=''; S.rows[i].b2cSrc=''; S.rows[i].b2b='';
-      if(S.hotel) fetchOne(i); else render();
+      clearRates(S.rows[i]);
+      render();
     });
   });
-  ['hq','cur','cc','city','nat','compq','basis','cs','ce','ts','te','rooms','grooms','pb2b','pb2c','pcomp','lycos','lyrn','lyg'].forEach(id=>{
+  ['hq','b2bq','cur','cc','city','nat','compq','basis','cs','ce','ts','te','rooms','grooms','pb2b','pb2c','pcomp','lycos','lyrn','lyg'].forEach(id=>{
     const el=document.getElementById(id); if(!el) return;
     el.addEventListener('change',()=>{readForm(); if(['cs','ce','pb2b','pb2c','pcomp','lycos','lyrn','lyg','rooms','cur'].includes(id)) render();});
   });
