@@ -100,8 +100,11 @@ progress{width:100%;height:10px}
     <h4 class="sub">Cancellation rate (share of room nights cancelled)</h4>
     <div class="scroll"><table class="hm" id="gRate"></table></div>
 
-    <div style="display:flex;justify-content:space-between;align-items:center;gap:12px;flex-wrap:wrap"><h4 class="sub">Room nights (how much each rate is based on)</h4>
-      <label style="display:flex;gap:8px;align-items:center;font-weight:600">Show <select id="nMode" style="width:auto"><option value="total">Total room nights</option><option value="cancelled">Cancelled room nights</option><option value="confirmed">Confirmed room nights</option></select></label></div>
+    <div style="display:flex;justify-content:space-between;align-items:center;gap:12px;flex-wrap:wrap"><h4 class="sub" id="nTitle">Room nights (how much each rate is based on)</h4>
+      <div style="display:flex;gap:16px;flex-wrap:wrap">
+      <label style="display:flex;gap:8px;align-items:center;font-weight:600">Measure <select id="nMeasure" style="width:auto"><option value="rn">Room nights</option><option value="rev">Revenue EUR</option></select></label>
+      <label style="display:flex;gap:8px;align-items:center;font-weight:600">Show <select id="nMode" style="width:auto"><option value="total">Total</option><option value="cancelled">Cancelled</option><option value="confirmed">Confirmed</option></select></label></div></div>
+    <p class="hint" id="nNote"></p>
     <div class="scroll"><table class="hm" id="gNights"></table></div>
 
     <h4 class="sub">Source markets by cancellation rate (room nights)</h4>
@@ -232,10 +235,10 @@ function baseOk(r, f) {
 }
 
 function analyze(f) {
-  const cells = Array.from({ length: 10 }, () => Array.from({ length: 10 }, () => ({ n: 0, c: 0 })));
+  const cells = Array.from({ length: 10 }, () => Array.from({ length: 10 }, () => ({ n: 0, c: 0, v: 0, vc: 0 })));
   const tot = { n: 0, c: 0, cost: 0, fn: 0, fc: 0, rn: 0, rc: 0 };
   const mk = new Map();   // source market -> flexible / non-refundable room nights
-  let nonEur = 0, bookings = 0;
+  let nonEur = 0, nonEurAll = 0, bookings = 0;
   for (const r of DATA.rows) {
     if (!baseOk(r, f)) continue;
     const rt = r.nr ? 'Non-refundable' : 'Flexible';
@@ -244,7 +247,8 @@ function analyze(f) {
     if (f.mkt === 'All' || r.mkt === f.mkt) {
       bookings++;
       const li = ltBin(r.lead), si = lsBin(r.nights);
-      for (const a of (li >= 0 ? [li, 9] : [9])) for (const b of (si >= 0 ? [si, 9] : [9])) { cells[a][b].n += n; cells[a][b].c += c; }
+      for (const a of (li >= 0 ? [li, 9] : [9])) for (const b of (si >= 0 ? [si, 9] : [9])) { const x = cells[a][b]; x.n += n; x.c += c; if (r.curr === 'EUR') { x.v += r.cost; if (r.canc) x.vc += r.cost; } }
+      if (r.curr !== 'EUR') nonEurAll++;
       tot.n += n; tot.c += c;
       if (r.canc) { if (r.curr === 'EUR') tot.cost += r.cost; else nonEur++; }
       if (r.nr) { tot.rn += n; tot.rc += c; } else { tot.fn += n; tot.fc += c; }
@@ -252,7 +256,7 @@ function analyze(f) {
       if (r.nr) { m.rn += n; m.rc += c; } else { m.fn += n; m.fc += c; }
     }
   }
-  return { cells, tot, mk: [...mk.values()], nonEur, bookings, f };
+  return { cells, tot, mk: [...mk.values()], nonEur, nonEurAll, bookings, f };
 }
 
 function rankMarkets(a, minRn) {
@@ -303,7 +307,7 @@ function refreshOptions(from) {
 
 function heatTable(el, a, kind) {
   const f = a.cells; let max = 0;
-  const mode = $('nMode').value, val = x => mode === 'cancelled' ? x.c : mode === 'confirmed' ? x.n - x.c : x.n;
+  const mode = $('nMode').value, rev = $('nMeasure').value === 'rev', val = x => rev ? (mode === 'cancelled' ? x.vc : mode === 'confirmed' ? x.v - x.vc : x.v) : (mode === 'cancelled' ? x.c : mode === 'confirmed' ? x.n - x.c : x.n);
   if (kind === 'n') for (let i = 0; i < 9; i++) for (let j = 0; j < 9; j++) max = Math.max(max, val(f[i][j]));
   let h = '<thead><tr><th class="corner">Lead time (days) ↓ / Nights →</th>' + LS.map(x => '<th>' + x + '</th>').join('') + '<th>All</th></tr></thead><tbody>';
   for (let i = 0; i < 10; i++) {
@@ -313,7 +317,7 @@ function heatTable(el, a, kind) {
       const x = f[i][j], inBody = i < 9 && j < 9;
       let txt, style = '';
       if (kind === 'rate') { txt = x.n ? fmtPct(x.c / x.n, 0) : ''; if (inBody && x.n) style = 'background:' + rateColor(x.c / x.n); }
-      else { const v = val(x); txt = v ? fmtInt(v) : '-'; if (inBody) style = 'background:' + countColor(v, max); }
+      else { const v = val(x); txt = Math.round(v) ? fmtInt(v) : '-'; if (inBody) style = 'background:' + countColor(v, max); }
       h += '<td class="' + (inBody ? 'c' : 't') + '" style="' + style + '">' + txt + '</td>';
     }
     h += '</tr>';
@@ -351,7 +355,7 @@ function render() {
   $('kpis').innerHTML = k('Room nights', fmtInt(t.n)) + k('Cancelled room nights', fmtInt(t.c)) + k('Cancellation rate', fmtPct(t.c / t.n)) + k('Cancelled cost EUR', fmtEur(t.cost)) +
     k('Flexible: rate', flexShow && t.fn ? fmtPct(t.fc / t.fn) : '–') + k('Non-refundable: rate', nrShow && t.rn ? fmtPct(t.rc / t.rn) : '–');
   heatTable($('gRate'), a, 'rate');
-  heatTable($('gNights'), a, 'n');
+  nView();
   renderRank(a);
   schedulePlan();
 }
@@ -366,7 +370,7 @@ async function downloadXlsx() {
   const scale3 = { type: 'colorScale', cfvo: [{ type: 'num', value: 0 }, { type: 'num', value: 0.4 }, { type: 'num', value: 0.8 }], color: [{ argb: 'FF63BE7B' }, { argb: 'FFFFEB84' }, { argb: 'FFF8696B' }] };
 
   const ws = wb.addWorksheet('Heatmap', { views: [{ showGridLines: false }], pageSetup: { orientation: 'landscape', fitToPage: true, fitToWidth: 1, fitToHeight: 1 } });
-  ws.getColumn(1).width = 32; for (let c = 2; c <= 11; c++) ws.getColumn(c).width = 10;
+  ws.getColumn(1).width = 32; for (let c = 2; c <= 11; c++) ws.getColumn(c).width = 13;
   ws.getCell('A1').value = scopeName(f) + ' cancellations: lead time × length of stay'; ws.getCell('A1').font = ar({ bold: true, size: 14 });
   ws.getCell('A2').value = 'Room nights, ' + periodText(f) + '.'; ws.getCell('A2').font = ar({ color: { argb: 'FF555555' } });
   const filt = [['Country', f.country], ['Master city', f.mc], ['City', f.city], ['Property', f.prop], ['Client', f.client], ['Source market', f.mkt], ['Rate type', f.rate]];
@@ -400,9 +404,11 @@ async function downloadXlsx() {
         const x = a.cells[i][j], c = ws.getCell(r, j + 2);
         if (kind === 'rate') { c.value = x.n ? x.c / x.n : null; c.numFmt = '0%'; }
         else {
-          const col = String.fromCharCode(66 + j), tot = "'Room nights data'!" + col + (3 + i), can = "'Room nights data'!" + col + (17 + i);
-          const mode = $('nMode').value, res = mode === 'cancelled' ? x.c : mode === 'confirmed' ? x.n - x.c : x.n;
-          c.value = { formula: 'IF($H$' + top + '="Total room nights",' + tot + ',IF($H$' + top + '="Cancelled room nights",' + can + ',' + tot + '-' + can + '))', result: res };
+          const col = String.fromCharCode(66 + j), D = "'Room nights data'!" + col, tn = D + (3 + i), cn = D + (17 + i), tv = D + (31 + i), cv = D + (45 + i);
+          const mode = $('nMode').value, rev = $('nMeasure').value === 'rev';
+          const res = rev ? (mode === 'cancelled' ? x.vc : mode === 'confirmed' ? x.v - x.vc : x.v) : (mode === 'cancelled' ? x.c : mode === 'confirmed' ? x.n - x.c : x.n);
+          const pick = (t, k) => 'IF($H$' + top + '="Total",' + t + ',IF($H$' + top + '="Cancelled",' + k + ',' + t + '-' + k + '))';
+          c.value = { formula: 'IF($E$' + top + '="Revenue EUR",' + pick(tv, cv) + ',' + pick(tn, cn) + ')', result: res };
           c.numFmt = '#,##0;-#,##0;-';
         }
         c.font = ar({ bold: isAll || j === 9 }); c.alignment = { horizontal: 'center' };
@@ -412,11 +418,17 @@ async function downloadXlsx() {
     ws.addConditionalFormatting({ ref, rules: [kind === 'rate' ? Object.assign({ priority: 1 }, scale3) :
       { type: 'colorScale', priority: 2, cfvo: [{ type: 'min' }, { type: 'max' }], color: [{ argb: 'FFFFFFFF' }, { argb: 'FF5B8BD0' }] }] });
     if (kind === 'n') {
+      ws.getCell(top, 1).value = { formula: 'IF($E$' + top + '="Revenue EUR","Revenue EUR (non-EUR left out)","Room nights (how much each rate is based on)")', result: $('nMeasure').value === 'rev' ? 'Revenue EUR (non-EUR left out)' : 'Room nights (how much each rate is based on)' };
+      ws.getCell(top, 4).value = 'Measure:'; ws.getCell(top, 4).font = ar({ bold: true }); ws.getCell(top, 4).alignment = { horizontal: 'right' };
+      ws.mergeCells(top, 5, top, 6);
+      const ms = ws.getCell(top, 5); ms.value = $('nMeasure').value === 'rev' ? 'Revenue EUR' : 'Room nights';
+      ms.font = ar({ bold: true, color: { argb: 'FF0000FF' } }); ms.fill = solid('FFFFF2CC'); ms.alignment = { horizontal: 'center' };
+      ms.dataValidation = { type: 'list', allowBlank: false, formulae: ['"Room nights,Revenue EUR"'], showErrorMessage: true, errorTitle: 'Choose from the list', error: 'Pick Room nights or Revenue EUR.' };
       ws.getCell(top, 7).value = 'Show:'; ws.getCell(top, 7).font = ar({ bold: true }); ws.getCell(top, 7).alignment = { horizontal: 'right' };
       ws.mergeCells(top, 8, top, 10);
-      const sw = ws.getCell(top, 8); sw.value = { total: 'Total room nights', cancelled: 'Cancelled room nights', confirmed: 'Confirmed room nights' }[$('nMode').value];
+      const sw = ws.getCell(top, 8); sw.value = { total: 'Total', cancelled: 'Cancelled', confirmed: 'Confirmed' }[$('nMode').value];
       sw.font = ar({ bold: true, color: { argb: 'FF0000FF' } }); sw.fill = solid('FFFFF2CC'); sw.alignment = { horizontal: 'center' };
-      sw.dataValidation = { type: 'list', allowBlank: false, formulae: ['"Total room nights,Cancelled room nights,Confirmed room nights"'], showErrorMessage: true, errorTitle: 'Choose from the list', error: 'Pick Total, Cancelled or Confirmed room nights.' };
+      sw.dataValidation = { type: 'list', allowBlank: false, formulae: ['"Total,Cancelled,Confirmed"'], showErrorMessage: true, errorTitle: 'Choose from the list', error: 'Pick Total, Cancelled or Confirmed.' };
     }
     return h + 11;
   };
@@ -460,7 +472,9 @@ async function downloadXlsx() {
   };
   dgrid(1, 'Total room nights', 'n');
   dgrid(15, 'Cancelled room nights', 'c');
-  dsh.getCell('A29').value = 'Confirmed room nights = total minus cancelled. These two tables feed the Show switch on the Heatmap sheet.'; dsh.getCell('A29').font = ar({ color: { argb: 'FF555555' } });
+  dgrid(29, 'Total revenue EUR', 'v');
+  dgrid(43, 'Cancelled revenue EUR', 'vc');
+  dsh.getCell('A57').value = 'Confirmed = total minus cancelled. Bookings not in EUR are left out of revenue. These tables feed the Measure and Show switches on the Heatmap sheet.'; dsh.getCell('A57').font = ar({ color: { argb: 'FF555555' } });
 
   const buf = await wb.xlsx.writeBuffer();
   const blob = new Blob([buf], { type: 'application/vnd.openxmlformats-officedocument.spreadsheetml.sheet' });
@@ -722,7 +736,14 @@ $('fCity').onchange = () => { refreshOptions(2); render(); };
 ['fProp', 'fClient', 'fMkt', 'fRate', 'fYear', 'fArr'].forEach(id => $(id).onchange = render);
 $('minRn').oninput = () => { if (VIEW) renderRank(VIEW); };
 document.querySelectorAll('#ruleBox input[data-rule]').forEach(i => i.onchange = () => { if (!rulesOn().stay && !rulesOn().mkt && !rulesOn().cell && !rulesOn().cli) { i.checked = true; return; } schedulePlan(); });
-$('nMode').onchange = () => { if (VIEW) heatTable($('gNights'), VIEW, 'n'); };
+function nView() {
+  if (!VIEW) return;
+  const rev = $('nMeasure').value === 'rev';
+  $('nTitle').textContent = rev ? 'Revenue EUR (cost of the bookings behind each rate)' : 'Room nights (how much each rate is based on)';
+  $('nNote').textContent = rev && VIEW.nonEurAll ? VIEW.nonEurAll + ' bookings not in EUR are left out of the revenue.' : '';
+  heatTable($('gNights'), VIEW, 'n');
+}
+$('nMode').onchange = nView; $('nMeasure').onchange = nView;
 $('helpBtn').onclick = () => $('helpDlg').showModal();
 $('helpClose').onclick = () => $('helpDlg').close();
 $('helpDlg').addEventListener('click', e => { if (e.target === $('helpDlg')) $('helpDlg').close(); });
