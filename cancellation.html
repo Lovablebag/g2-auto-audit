@@ -104,7 +104,6 @@ progress{width:100%;height:10px}
       <div style="display:flex;gap:16px;flex-wrap:wrap">
       <label style="display:flex;gap:8px;align-items:center;font-weight:600">Measure <select id="nMeasure" style="width:auto"><option value="rn">Room nights</option><option value="rev">Revenue EUR</option></select></label>
       <label style="display:flex;gap:8px;align-items:center;font-weight:600">Show <select id="nMode" style="width:auto"><option value="total">Total</option><option value="cancelled">Cancelled</option><option value="confirmed">Confirmed</option></select></label></div></div>
-    <p class="hint" id="nNote"></p>
     <div class="scroll"><table class="hm" id="gNights"></table></div>
 
     <h4 class="sub">Source markets by cancellation rate (room nights)</h4>
@@ -347,7 +346,7 @@ function render() {
   const t = a.tot;
   $('results').hidden = false;
   $('resTitle').textContent = scopeName(f) + ' · ' + (f.rate === 'All' ? 'all rates' : f.rate.toLowerCase());
-  $('resSub').textContent = 'Room nights, ' + periodText(f) + '. ' + fmtInt(a.bookings) + ' bookings.' + (a.nonEur ? ' ' + a.nonEur + ' cancelled bookings not in EUR are left out of the cost.' : '');
+  $('resSub').textContent = 'Room nights, ' + periodText(f) + '. ' + fmtInt(a.bookings) + ' bookings.' + '';
   if (!t.n) { $('planCard').hidden = true; $('kpis').innerHTML = '<div class="empty" style="grid-column:1/-1">No bookings for these filters.</div>'; $('gRate').innerHTML = ''; $('gNights').innerHTML = ''; $('rank').innerHTML = ''; $('rankInfo').textContent = ''; $('dl').disabled = true; return; }
   $('dl').disabled = false;
   const flexShow = f.rate !== 'Non-refundable', nrShow = f.rate !== 'Flexible';
@@ -418,7 +417,7 @@ async function downloadXlsx() {
     ws.addConditionalFormatting({ ref, rules: [kind === 'rate' ? Object.assign({ priority: 1 }, scale3) :
       { type: 'colorScale', priority: 2, cfvo: [{ type: 'min' }, { type: 'max' }], color: [{ argb: 'FFFFFFFF' }, { argb: 'FF5B8BD0' }] }] });
     if (kind === 'n') {
-      ws.getCell(top, 1).value = { formula: 'IF($E$' + top + '="Revenue EUR","Revenue EUR (non-EUR left out)","Room nights (how much each rate is based on)")', result: $('nMeasure').value === 'rev' ? 'Revenue EUR (non-EUR left out)' : 'Room nights (how much each rate is based on)' };
+      ws.getCell(top, 1).value = { formula: 'IF($E$' + top + '="Revenue EUR","Revenue EUR","Room nights (how much each rate is based on)")', result: $('nMeasure').value === 'rev' ? 'Revenue EUR' : 'Room nights (how much each rate is based on)' };
       ws.getCell(top, 4).value = 'Measure:'; ws.getCell(top, 4).font = ar({ bold: true }); ws.getCell(top, 4).alignment = { horizontal: 'right' };
       ws.mergeCells(top, 5, top, 6);
       const ms = ws.getCell(top, 5); ms.value = $('nMeasure').value === 'rev' ? 'Revenue EUR' : 'Room nights';
@@ -474,7 +473,7 @@ async function downloadXlsx() {
   dgrid(15, 'Cancelled room nights', 'c');
   dgrid(29, 'Total revenue EUR', 'v');
   dgrid(43, 'Cancelled revenue EUR', 'vc');
-  dsh.getCell('A57').value = 'Confirmed = total minus cancelled. Bookings not in EUR are left out of revenue. These tables feed the Measure and Show switches on the Heatmap sheet.'; dsh.getCell('A57').font = ar({ color: { argb: 'FF555555' } });
+  dsh.getCell('A57').value = 'Confirmed = total minus cancelled. These tables feed the Measure and Show switches on the Heatmap sheet.'; dsh.getCell('A57').font = ar({ color: { argb: 'FF555555' } });
 
   const buf = await wb.xlsx.writeBuffer();
   const blob = new Blob([buf], { type: 'application/vnd.openxmlformats-officedocument.spreadsheetml.sheet' });
@@ -740,7 +739,6 @@ function nView() {
   if (!VIEW) return;
   const rev = $('nMeasure').value === 'rev';
   $('nTitle').textContent = rev ? 'Revenue EUR (cost of the bookings behind each rate)' : 'Room nights (how much each rate is based on)';
-  $('nNote').textContent = rev && VIEW.nonEurAll ? VIEW.nonEurAll + ' bookings not in EUR are left out of the revenue.' : '';
   heatTable($('gNights'), VIEW, 'n');
 }
 $('nMode').onchange = nView; $('nMeasure').onchange = nView;
