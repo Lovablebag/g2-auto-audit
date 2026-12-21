@@ -105,13 +105,13 @@ progress{width:100%;height:10px}
 <script>
 const $ = id => document.getElementById(id);
 const LT = ['0','1-3','4-7','8-14','15-30','31-60','61-90','91-180','181+'];
-const LS = ['1','2','3','4','5','6-7','8-14','15+'];
+const LS = ['1','2','3','4','5','6','7','8-14','15+'];
 const MONTHS = ['January','February','March','April','May','June','July','August','September','October','November','December'];
 let DATA = null;   // { rows, minC, maxC }
 let VIEW = null;   // last analysis
 
 const ltBin = v => v == null ? -1 : v <= 0 ? 0 : v <= 3 ? 1 : v <= 7 ? 2 : v <= 14 ? 3 : v <= 30 ? 4 : v <= 60 ? 5 : v <= 90 ? 6 : v <= 180 ? 7 : 8;
-const lsBin = n => n <= 0 ? -1 : n <= 5 ? n - 1 : n <= 7 ? 5 : n <= 14 ? 6 : 7;
+const lsBin = n => n <= 0 ? -1 : n <= 7 ? n - 1 : n <= 14 ? 7 : 8;
 const fmtInt = n => Math.round(n).toLocaleString('en-US');
 const fmtPct = (n, d = 1) => (n * 100).toFixed(d) + '%';
 const fmtEur = n => '€' + Math.round(n).toLocaleString('en-US');
@@ -150,7 +150,7 @@ function baseOk(r, f) {
 }
 
 function analyze(f) {
-  const cells = Array.from({ length: 10 }, () => Array.from({ length: 9 }, () => ({ n: 0, c: 0 })));
+  const cells = Array.from({ length: 10 }, () => Array.from({ length: 10 }, () => ({ n: 0, c: 0 })));
   const tot = { n: 0, c: 0, cost: 0, fn: 0, fc: 0, rn: 0, rc: 0 };
   const mk = new Map();   // source market -> flexible / non-refundable room nights
   let nonEur = 0, bookings = 0;
@@ -162,7 +162,7 @@ function analyze(f) {
     if (f.mkt === 'All' || r.mkt === f.mkt) {
       bookings++;
       const li = ltBin(r.lead), si = lsBin(r.nights);
-      for (const a of (li >= 0 ? [li, 9] : [9])) for (const b of (si >= 0 ? [si, 8] : [8])) { cells[a][b].n += n; cells[a][b].c += c; }
+      for (const a of (li >= 0 ? [li, 9] : [9])) for (const b of (si >= 0 ? [si, 9] : [9])) { cells[a][b].n += n; cells[a][b].c += c; }
       tot.n += n; tot.c += c;
       if (r.canc) { if (r.curr === 'EUR') tot.cost += r.cost; else nonEur++; }
       if (r.nr) { tot.rn += n; tot.rc += c; } else { tot.fn += n; tot.fc += c; }
@@ -221,13 +221,13 @@ function refreshOptions(from) {
 
 function heatTable(el, a, kind) {
   const f = a.cells; let max = 0;
-  if (kind === 'n') for (let i = 0; i < 9; i++) for (let j = 0; j < 8; j++) max = Math.max(max, f[i][j].n);
+  if (kind === 'n') for (let i = 0; i < 9; i++) for (let j = 0; j < 9; j++) max = Math.max(max, f[i][j].n);
   let h = '<thead><tr><th class="corner">Lead time (days) ↓ / Nights →</th>' + LS.map(x => '<th>' + x + '</th>').join('') + '<th>All</th></tr></thead><tbody>';
   for (let i = 0; i < 10; i++) {
     const tr = i === 9;
     h += '<tr><td class="k">' + (tr ? 'All' : LT[i]) + '</td>';
-    for (let j = 0; j < 9; j++) {
-      const x = f[i][j], inBody = i < 9 && j < 8;
+    for (let j = 0; j < 10; j++) {
+      const x = f[i][j], inBody = i < 9 && j < 9;
       let txt, style = '';
       if (kind === 'rate') { txt = x.n ? fmtPct(x.c / x.n, 0) : ''; if (inBody && x.n) style = 'background:' + rateColor(x.c / x.n); }
       else { txt = x.n ? fmtInt(x.n) : '-'; if (inBody) style = 'background:' + countColor(x.n, max); }
@@ -282,7 +282,7 @@ async function downloadXlsx() {
   const scale3 = { type: 'colorScale', cfvo: [{ type: 'num', value: 0 }, { type: 'num', value: 0.4 }, { type: 'num', value: 0.8 }], color: [{ argb: 'FF63BE7B' }, { argb: 'FFFFEB84' }, { argb: 'FFF8696B' }] };
 
   const ws = wb.addWorksheet('Heatmap', { views: [{ showGridLines: false }], pageSetup: { orientation: 'landscape', fitToPage: true, fitToWidth: 1, fitToHeight: 1 } });
-  ws.getColumn(1).width = 32; for (let c = 2; c <= 10; c++) ws.getColumn(c).width = 10;
+  ws.getColumn(1).width = 32; for (let c = 2; c <= 11; c++) ws.getColumn(c).width = 10;
   ws.getCell('A1').value = scopeName(f) + ' cancellations: lead time × length of stay'; ws.getCell('A1').font = ar({ bold: true, size: 14 });
   ws.getCell('A2').value = 'Room nights, ' + periodText(f) + '.'; ws.getCell('A2').font = ar({ color: { argb: 'FF555555' } });
   const filt = [['Country', f.country], ['Master city', f.mc], ['City', f.city], ['Property', f.prop], ['Client', f.client], ['Source market', f.mkt], ['Rate type', f.rate]];
@@ -312,14 +312,14 @@ async function downloadXlsx() {
     for (let i = 0; i < 10; i++) {
       const r = h + 1 + i, isAll = i === 9;
       const lc = ws.getCell(r, 1); lc.value = isAll ? 'All' : LT[i]; lc.font = ar({ bold: true });
-      for (let j = 0; j < 9; j++) {
+      for (let j = 0; j < 10; j++) {
         const x = a.cells[i][j], c = ws.getCell(r, j + 2);
         if (kind === 'rate') { c.value = x.n ? x.c / x.n : null; c.numFmt = '0%'; }
         else { c.value = x.n; c.numFmt = '#,##0;-#,##0;-'; }
-        c.font = ar({ bold: isAll || j === 8 }); c.alignment = { horizontal: 'center' };
+        c.font = ar({ bold: isAll || j === 9 }); c.alignment = { horizontal: 'center' };
       }
     }
-    const ref = 'B' + (h + 1) + ':I' + (h + 9);
+    const ref = 'B' + (h + 1) + ':J' + (h + 9);
     ws.addConditionalFormatting({ ref, rules: [kind === 'rate' ? Object.assign({ priority: 1 }, scale3) :
       { type: 'colorScale', priority: 2, cfvo: [{ type: 'min' }, { type: 'max' }], color: [{ argb: 'FFFFFFFF' }, { argb: 'FF5B8BD0' }] }] });
     return h + 10;
