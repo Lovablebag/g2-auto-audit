@@ -423,7 +423,7 @@ async function downloadXlsx() {
   const afterFirst = grid(kStart + kp.length + 1, 'Cancellation rate (share of room nights cancelled)', 'rate');
   grid(afterFirst + 1, 'Room nights (how much each rate is based on)', 'n');
 
-  const sm = wb.addWorksheet('Source markets', { views: [{ showGridLines: false, state: 'frozen', xSplit: 2, ySplit: 7 }], pageSetup: { fitToPage: true, fitToWidth: 1, fitToHeight: 0, printTitlesRow: '6:7' } });
+  const sm = wb.addWorksheet('Source markets', { views: [{ showGridLines: false }], pageSetup: { fitToPage: true, fitToWidth: 1, fitToHeight: 0, printTitlesRow: '6:7' } });
   [6, 34, 14, 13, 11, 14, 13, 11].forEach((w, i) => sm.getColumn(i + 1).width = w);
   const minRn = Math.max(0, Number($('minRn').value) || 0);
   const rows = rankMarkets(a, minRn);
@@ -665,15 +665,15 @@ async function downloadPlan() {
     const s = pickAt(P, bb / 100); if (!s) continue;
     body(ws, r++, [bb / 100, s.rate, (P.S.C / P.S.N - s.rate) * 100, s.st.lost, ruleText(s)], ['0.0%', '0.0%', '0.0', '€#,##0', '@']);
   }
-  const m = wb.addWorksheet('Markets to close', { views: [{ showGridLines: false, state: 'frozen', ySplit: 1 }] });
+  const m = wb.addWorksheet('Markets to close', { views: [{ showGridLines: false }] });
   [30, 18, 14, 12, 22].forEach((w, i) => m.getColumn(i + 1).width = w);
   hd(m, 1, ['Source market', 'Room nights', 'Cancelled', 'Cancel %', 'Revenue given up EUR']);
   D.mk.forEach((x, i) => body(m, i + 2, [x.mkt, x.n, x.c, x.c / x.n, x.k], ['@', '#,##0', '#,##0', '0.0%', '€#,##0']));
-  const c = wb.addWorksheet('Market x hotel', { views: [{ showGridLines: false, state: 'frozen', ySplit: 1 }] });
+  const c = wb.addWorksheet('Market x hotel', { views: [{ showGridLines: false }] });
   [22, 50, 18, 14, 12, 22].forEach((w, i) => c.getColumn(i + 1).width = w);
   hd(c, 1, ['Source market', 'Hotel', 'Room nights', 'Cancelled', 'Cancel %', 'Revenue given up EUR']);
   D.cells.forEach((x, i) => body(c, i + 2, [x.mkt, x.prop, x.n, x.c, x.c / x.n, x.k], ['@', '@', '#,##0', '#,##0', '0.0%', '€#,##0']));
-  const l = wb.addWorksheet('Client x hotel', { views: [{ showGridLines: false, state: 'frozen', ySplit: 1 }] });
+  const l = wb.addWorksheet('Client x hotel', { views: [{ showGridLines: false }] });
   [34, 50, 18, 14, 12, 22].forEach((w, i) => l.getColumn(i + 1).width = w);
   hd(l, 1, ['Client', 'Hotel', 'Room nights', 'Cancelled', 'Cancel %', 'Revenue given up EUR']);
   D.clis.forEach((x, i) => body(l, i + 2, [x.mkt, x.prop, x.n, x.c, x.c / x.n, x.k], ['@', '@', '#,##0', '#,##0', '0.0%', '€#,##0']));
