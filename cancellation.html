@@ -123,7 +123,6 @@ progress{width:100%;height:10px}
       <label style="display:flex;gap:6px;align-items:center;font-weight:600"><input type="checkbox" data-rule="mkt" checked style="width:auto"> Source markets</label>
       <label style="display:flex;gap:6px;align-items:center;font-weight:600"><input type="checkbox" data-rule="cell" checked style="width:auto"> Market × hotel</label>
       <label style="display:flex;gap:6px;align-items:center;font-weight:600"><input type="checkbox" data-rule="cli" checked style="width:auto"> Client × hotel</label>
-      <label style="display:flex;gap:6px;align-items:center;font-weight:600">Minimum room nights <input id="minPlan" type="number" min="1" step="1" value="1" style="width:80px"></label>
     </div>
     <p class="hint" id="planStatus"></p>
     <div id="planBody" hidden>
@@ -158,13 +157,11 @@ progress{width:100%;height:10px}
     <table>
       <tr><th>Rule</th><th>What it does</th><th>When a candidate is used</th></tr>
       <tr><td>Maximum stay</td><td>Flexible bookings longer than N nights are refused. N is tried at 14, 10, 8, 7, 6, 5, 4 and 3 nights, and also with no limit.</td><td>For each budget the system keeps the N that gives the lowest rate.</td></tr>
-      <tr><td>Source markets</td><td>Closes the flexible rate for a whole source market.</td><td>At least 88% cancelled to be a candidate; picked only if, after the earlier rules, the room nights it still removes reach the minimum and at least 92% are cancelled.</td></tr>
-      <tr><td>Market × hotel</td><td>Closes the flexible rate for one market in one hotel.</td><td>At least 88% cancelled to be a candidate; picked only if the room nights it still removes reach the minimum and at least 90% are cancelled.</td></tr>
+      <tr><td>Source markets</td><td>Closes the flexible rate for a whole source market.</td><td>Any market with at least 85% of its flexible room nights cancelled is a candidate. It is picked only if, after the earlier rules, at least 85% of what it still removes is cancelled.</td></tr>
+      <tr><td>Market × hotel</td><td>Closes the flexible rate for one market in one hotel.</td><td>Same: at least 85% cancelled, with no minimum size.</td></tr>
       <tr><td>Client × hotel</td><td>Closes the flexible rate for one client in one hotel.</td><td>Same thresholds as market × hotel.</td></tr>
     </table>
     <p>Markets whose flexible room nights are all cancelled and that carry no non-cancelled revenue are closed first, at no cost. They are counted under Source markets and disappear if that rule is switched off.</p>
-    <h4>Minimum room nights</h4>
-    <p>The box next to the rules sets the smallest segment a rule can close, in room nights. It starts at 1, so small segments are included. Raise it to ignore small segments, which are less reliable.</p>
     <h4>How the rules are chosen</h4>
     <ul>
       <li>The system works in steps. At each step it tries every candidate and picks the one with the best ratio of <b>drop in the total cancellation rate</b> to <b>revenue given up + €300</b>.</li>
@@ -490,7 +487,7 @@ function greedyFor(S, L, cap, on) {
   const stay = []; for (let i = 0; i < F; i++) if (A.nt[i] > L) stay.push(i);
   rm(stay);
   const base = { N, C, FN, FC, lost };
-  const cand = S.items.filter(x => on[x.type] && !freeSet.has(x) && x.n > 0 && x.c / x.n >= 0.88 && x.n >= on.min);
+  const cand = S.items.filter(x => on[x.type] && !freeSet.has(x) && x.n > 0 && x.c / x.n >= 0.85);
   const picks = [], used = new Set();
   const limit = cap * S.K;
   while (picks.length < 600) {
@@ -499,7 +496,7 @@ function greedyFor(S, L, cap, on) {
       if (used.has(x)) continue;
       let dn = 0, dc = 0, dk = 0;
       for (const i of x.idx) if (keep[i]) { dn += A.n[i]; dc += A.c[i]; dk += A.k[i]; }
-      if (dn < on.min || dc / dn < (x.type === 'mkt' ? 0.92 : 0.9)) continue;
+      if (dn < 1 || dc / dn < 0.85) continue;
       if (lost + dk > limit || N - dn <= 0) continue;
       const gain = C / N - (C - dc) / (N - dn);
       if (gain <= 0.0002) continue;
@@ -562,7 +559,7 @@ function planDetail(P, sel) {
   return { L, steps, mk, cells, clis, free, N, C, lost, K: S.K, today: S.C / S.N };
 }
 
-function rulesOn() { const o = {}; document.querySelectorAll('#ruleBox input[data-rule]').forEach(i => o[i.dataset.rule] = i.checked); o.min = Math.max(1, Math.floor(Number($('minPlan').value) || 1)); return o; }
+function rulesOn() { const o = {}; document.querySelectorAll('#ruleBox input[data-rule]').forEach(i => o[i.dataset.rule] = i.checked); return o; }
 function schedulePlan() {
   clearTimeout(planTimer);
   const f = getFilters(), on = rulesOn();
@@ -696,7 +693,6 @@ $('fCity').onchange = () => { refreshOptions(2); render(); };
 ['fProp', 'fClient', 'fMkt', 'fRate', 'fYear', 'fArr'].forEach(id => $(id).onchange = render);
 $('minRn').oninput = () => { if (VIEW) renderRank(VIEW); };
 document.querySelectorAll('#ruleBox input[data-rule]').forEach(i => i.onchange = () => { if (!rulesOn().stay && !rulesOn().mkt && !rulesOn().cell && !rulesOn().cli) { i.checked = true; return; } schedulePlan(); });
-$('minPlan').onchange = () => schedulePlan();
 $('helpBtn').onclick = () => $('helpDlg').showModal();
 $('helpClose').onclick = () => $('helpDlg').close();
 $('helpDlg').addEventListener('click', e => { if (e.target === $('helpDlg')) $('helpDlg').close(); });
