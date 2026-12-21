@@ -21,6 +21,16 @@ input,select{width:100%;border:1px solid var(--line);border-radius:7px;padding:7
 .btn{border:1px solid var(--line);background:var(--card);border-radius:7px;padding:8px 14px;cursor:pointer;font-weight:600}
 .btn.pri{background:var(--teal);color:#fff;border-color:var(--teal)}
 .btn:disabled{opacity:.5;cursor:not-allowed}
+dialog#helpDlg{border:1px solid var(--line);border-radius:12px;padding:0;max-width:760px;width:calc(100% - 32px);background:var(--card);color:var(--text)}
+dialog#helpDlg::backdrop{background:rgba(0,0,0,.45)}
+#helpDlg .hd{display:flex;justify-content:space-between;align-items:center;padding:14px 20px;border-bottom:1px solid var(--line);position:sticky;top:0;background:var(--card)}
+#helpDlg .hd h3{margin:0}
+#helpDlg .bd{padding:6px 20px 20px;max-height:70vh;overflow-y:auto;font-size:.93rem}
+#helpDlg h4{margin:16px 0 4px;font-size:1rem}
+#helpDlg p,#helpDlg li{margin:4px 0}
+#helpDlg ul{padding-left:20px;margin:4px 0}
+#helpDlg table{margin:6px 0}
+#helpDlg td,#helpDlg th{padding:5px 8px;border-bottom:1px solid var(--line);text-align:left}
 .row{display:flex;gap:10px;align-items:center;flex-wrap:wrap}
 .hint{color:var(--mute);font-size:.85rem}
 .err{color:#b42318;font-weight:600}
@@ -102,7 +112,7 @@ progress{width:100%;height:10px}
   </section>
 
   <section class="card" id="planCard" hidden>
-    <h3>3. Exclusion plan (flexible rate)</h3>
+    <div style="display:flex;justify-content:space-between;align-items:center;gap:12px"><h3 style="margin:0">3. Exclusion plan (flexible rate)</h3><button class="btn" id="helpBtn">How it works</button></div>
     <div class="row" style="margin:12px 0">
       <div style="width:290px"><label>Max revenue loss acceptable (% of non-cancelled revenue)</label><input id="budget" type="number" min="0" max="10" step="0.1" value="2.5"></div>
       <input id="budgetR" type="range" min="0" max="10" step="0.1" value="2.5" style="flex:1;min-width:200px;width:auto;padding:0">
@@ -132,6 +142,45 @@ progress{width:100%;height:10px}
     </div>
   </section>
 </main>
+<dialog id="helpDlg">
+  <div class="hd"><h3>How the exclusion plan is computed</h3><button class="btn" id="helpClose">Close</button></div>
+  <div class="bd">
+    <h4>What is measured</h4>
+    <ul>
+      <li><b>Scope:</b> the bookings that match the filters above (rate type is ignored). Clients with G2 in the name are internal and are left out completely.</li>
+      <li><b>Cancellation rate:</b> cancelled room nights divided by all room nights. A booking counts as cancelled or not as a whole; room nights are nights × rooms.</li>
+      <li><b>Only the flexible rate can be closed.</b> Non-refundable bookings stay as they are, so the total rate moves less than the flexible rate.</li>
+      <li><b>Revenue given up:</b> the cost (EUR) of bookings that were <u>not</u> cancelled and would have been refused by the rules. Cancelled bookings cost nothing to refuse. Shown as a share of all non-cancelled revenue in the scope.</li>
+      <li><b>Overlaps count once:</b> a booking removed by two rules is removed and counted a single time.</li>
+    </ul>
+    <h4>The four rules</h4>
+    <table>
+      <tr><th>Rule</th><th>What it does</th><th>When a candidate is used</th></tr>
+      <tr><td>Maximum stay</td><td>Flexible bookings longer than N nights are refused. N is tried at 14, 10, 8, 7, 6, 5, 4 and 3 nights, and also with no limit.</td><td>For each budget the system keeps the N that gives the lowest rate.</td></tr>
+      <tr><td>Source markets</td><td>Closes the flexible rate for a whole source market.</td><td>At least 20 room nights and 88% cancelled to be a candidate; picked only if, after the earlier rules, it still has 20 room nights and at least 92% cancelled.</td></tr>
+      <tr><td>Market × hotel</td><td>Closes the flexible rate for one market in one hotel.</td><td>At least 30 room nights and 88% cancelled to be a candidate; picked only if 50 room nights remain and at least 90% are cancelled.</td></tr>
+      <tr><td>Client × hotel</td><td>Closes the flexible rate for one client in one hotel.</td><td>Same thresholds as market × hotel.</td></tr>
+    </table>
+    <p>Markets whose flexible room nights are all cancelled and that carry no non-cancelled revenue are closed first, at no cost. They are counted under Source markets and disappear if that rule is switched off.</p>
+    <h4>How the rules are chosen</h4>
+    <ul>
+      <li>The system works in steps. At each step it tries every candidate and picks the one with the best ratio of <b>drop in the total cancellation rate</b> to <b>revenue given up + €300</b>.</li>
+      <li>It stops when the next pick would pass the maximum revenue loss you set, when the gain is negligible (under 0.02 points), or after 150 picks.</li>
+      <li>This is repeated for each possible maximum stay, and the combination with the lowest rate is shown. The balance table repeats it for each budget from 0.5% to 10%.</li>
+      <li>Switching a rule off removes it from the choice and everything is recalculated.</li>
+    </ul>
+    <h4>Reading the tables</h4>
+    <ul>
+      <li><b>Plan steps</b> apply the rules in order: maximum stay, markets, market × hotel, client × hotel. Each line is cumulative.</li>
+      <li>The room nights, cancelled and revenue shown for each market, market × hotel or client × hotel row are that row on its own, before the other rules, so rows can overlap and will not add up to the totals.</li>
+    </ul>
+    <h4>Limits</h4>
+    <ul>
+      <li>The rules are chosen on the same data they are measured on, so on future bookings the gain will usually be smaller. Review the plan after a few months.</li>
+      <li>Closing a rate by customer market may be restricted by law or by contract. Check before applying.</li>
+    </ul>
+  </div>
+</dialog>
 <script src="https://cdnjs.cloudflare.com/ajax/libs/exceljs/4.4.0/exceljs.min.js"></script>
 <script>
 const $ = id => document.getElementById(id);
@@ -644,6 +693,9 @@ $('fCity').onchange = () => { refreshOptions(2); render(); };
 ['fProp', 'fClient', 'fMkt', 'fRate', 'fYear', 'fArr'].forEach(id => $(id).onchange = render);
 $('minRn').oninput = () => { if (VIEW) renderRank(VIEW); };
 document.querySelectorAll('#ruleBox input').forEach(i => i.onchange = () => { if (!rulesOn().stay && !rulesOn().mkt && !rulesOn().cell && !rulesOn().cli) { i.checked = true; return; } schedulePlan(); });
+$('helpBtn').onclick = () => $('helpDlg').showModal();
+$('helpClose').onclick = () => $('helpDlg').close();
+$('helpDlg').addEventListener('click', e => { if (e.target === $('helpDlg')) $('helpDlg').close(); });
 $('budget').oninput = () => { $('budgetR').value = $('budget').value; if (PLAN) renderPlan(); };
 $('budgetR').oninput = () => { $('budget').value = $('budgetR').value; if (PLAN) renderPlan(); };
 $('dlPlan').onclick = () => downloadPlan().catch(err => { $('loadErr').textContent = 'Excel download failed: ' + err.message; });
