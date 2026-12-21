@@ -103,11 +103,16 @@ progress{width:100%;height:10px}
 
   <section class="card" id="planCard" hidden>
     <h3>3. Exclusion plan (flexible rate)</h3>
-    <p class="hint">Finds the maximum stay, source markets and market-by-hotel closures that lower the cancellation rate most for the least revenue lost. It uses the filters above (rate type is ignored) and only changes the flexible rate. Revenue lost is the cost of bookings that were <b>not</b> cancelled and would have been refused.</p>
     <div class="row" style="margin:12px 0">
       <div style="width:290px"><label>Max revenue loss acceptable (% of non-cancelled revenue)</label><input id="budget" type="number" min="0" max="10" step="0.1" value="2.5"></div>
       <input id="budgetR" type="range" min="0" max="10" step="0.1" value="2.5" style="flex:1;min-width:200px;width:auto;padding:0">
       <button class="btn pri" id="dlPlan" disabled>Download plan</button>
+    </div>
+    <div class="row" id="ruleBox" style="margin:4px 0 12px;gap:18px">
+      <label style="display:flex;gap:6px;align-items:center;font-weight:600"><input type="checkbox" data-rule="stay" checked style="width:auto"> Maximum stay</label>
+      <label style="display:flex;gap:6px;align-items:center;font-weight:600"><input type="checkbox" data-rule="mkt" checked style="width:auto"> Source markets</label>
+      <label style="display:flex;gap:6px;align-items:center;font-weight:600"><input type="checkbox" data-rule="cell" checked style="width:auto"> Market × hotel</label>
+      <label style="display:flex;gap:6px;align-items:center;font-weight:600"><input type="checkbox" data-rule="cli" checked style="width:auto"> Client × hotel</label>
     </div>
     <p class="hint" id="planStatus"></p>
     <div id="planBody" hidden>
@@ -122,7 +127,8 @@ progress{width:100%;height:10px}
       <div class="scroll" style="max-height:420px;overflow-y:auto"><table id="mTable"></table></div>
       <h4 class="sub" id="cTitle"></h4>
       <div class="scroll" style="max-height:520px;overflow-y:auto"><table id="cTable"></table></div>
-      <p class="hint">Figures per market and hotel are each on their own (before the other rules). Rules are chosen on the same data they are measured on, so expect a smaller gain on future bookings; review the plan after a few months. Check legal rules before closing a rate by customer market.</p>
+      <h4 class="sub" id="lTitle"></h4>
+      <div class="scroll" style="max-height:520px;overflow-y:auto"><table id="lTable"></table></div>
     </div>
   </section>
 </main>
@@ -396,11 +402,12 @@ let PLAN = null, PLANKEY = '', planTimer = 0;
 
 function planScope(f) {
   const A = { n: [], c: [], k: [], nt: [] };
-  const mi = new Map(), ci = new Map();
+  const mi = new Map(), ci = new Map(), li = new Map();
   let N = 0, C = 0, K = 0;
   for (const r of DATA.rows) {
     if (!baseOk(r, f)) continue;
     if (f.mkt !== 'All' && r.mkt !== f.mkt) continue;
+    if (/G2/i.test(r.client)) continue;   // internal clients are not part of the plan
     const n = r.nights * r.rooms, c = r.canc ? n : 0, k = !r.canc && r.curr === 'EUR' ? r.cost : 0;
     N += n; C += c; K += k;
     if (r.nr) continue;
@@ -409,26 +416,29 @@ function planScope(f) {
     let a = mi.get(r.mkt); if (!a) mi.set(r.mkt, a = []); a.push(i);
     const key = r.mkt + '\u0001' + r.prop;
     let b = ci.get(key); if (!b) ci.set(key, b = []); b.push(i);
+    const key2 = r.client + '\u0001' + r.prop;
+    let d = li.get(key2); if (!d) li.set(key2, d = []); d.push(i);
   }
   const stat = idx => { let n = 0, c = 0, k = 0; for (const i of idx) { n += A.n[i]; c += A.c[i]; k += A.k[i]; } return { n, c, k }; };
   const items = [];
   for (const [m, idx] of mi) { const s = stat(idx); items.push({ type: 'mkt', mkt: m, prop: '', idx, ...s }); }
   for (const [key, idx] of ci) { const s = stat(idx); const [m, p] = key.split('\u0001'); items.push({ type: 'cell', mkt: m, prop: p, idx, ...s }); }
+  for (const [key, idx] of li) { const s = stat(idx); const [m, p] = key.split('\u0001'); items.push({ type: 'cli', mkt: m, prop: p, idx, ...s }); }
   let FN = 0, FC = 0; for (let i = 0; i < A.n.length; i++) { FN += A.n[i]; FC += A.c[i]; }
   return { A, N, C, K, FN, FC, items };
 }
 
-function greedyFor(S, L, cap) {
+function greedyFor(S, L, cap, on) {
   const { A } = S, F = A.n.length, keep = new Uint8Array(F).fill(1);
   let N = S.N, C = S.C, FN = S.FN, FC = S.FC, lost = 0;
   const rm = idx => { let dn = 0, dc = 0, dk = 0; for (const i of idx) if (keep[i]) { keep[i] = 0; dn += A.n[i]; dc += A.c[i]; dk += A.k[i]; } N -= dn; C -= dc; FN -= dn; FC -= dc; lost += dk; };
-  const free = S.items.filter(x => x.type === 'mkt' && x.k === 0 && x.n > 0 && x.c === x.n);
+  const free = on.mkt ? S.items.filter(x => x.type === 'mkt' && x.k === 0 && x.n > 0 && x.c === x.n) : [];
   const freeSet = new Set(free);
   for (const x of free) rm(x.idx);
   const stay = []; for (let i = 0; i < F; i++) if (A.nt[i] > L) stay.push(i);
   rm(stay);
   const base = { N, C, FN, FC, lost };
-  const cand = S.items.filter(x => !freeSet.has(x) && x.n > 0 && x.c / x.n >= 0.88 && x.n >= (x.type === 'mkt' ? 20 : 30));
+  const cand = S.items.filter(x => on[x.type] && !freeSet.has(x) && x.n > 0 && x.c / x.n >= 0.88 && x.n >= (x.type === 'mkt' ? 20 : 30));
   const picks = [], used = new Set();
   const limit = cap * S.K;
   while (picks.length < 150) {
@@ -451,10 +461,10 @@ function greedyFor(S, L, cap) {
   return { L, free, base, picks };
 }
 
-function computePlan(f) {
+function computePlan(f, on) {
   const S = planScope(f);
   if (!S.A.n.length || !S.N) return null;
-  const runs = STAYS.map(L => greedyFor(S, L, BUDGETS[BUDGETS.length - 1] / 100));
+  const runs = (on.stay ? STAYS : [Infinity]).map(L => greedyFor(S, L, BUDGETS[BUDGETS.length - 1] / 100, on));
   return { S, runs };
 }
 
@@ -471,6 +481,11 @@ function pickAt(P, budget) {      // best run for a loss budget (fraction of K)
   return best;
 }
 
+function ruleCounts(s) {
+  const p = s.run.picks.slice(0, s.k), c = t => p.filter(q => q.x.type === t).length;
+  return { nm: s.run.free.length + c('mkt'), nc: c('cell'), nl: c('cli') };
+}
+function ruleText(s) { const q = ruleCounts(s); return (s.run.L === Infinity ? 'no stay limit' : 'max ' + s.run.L + ' nights') + ' · ' + q.nm + ' markets · ' + q.nc + ' market × hotel · ' + q.nl + ' client × hotel'; }
 function planDetail(P, sel) {
   const { S } = P, { A } = S, keep = new Uint8Array(A.n.length).fill(1);
   const picks = sel.run.picks.slice(0, sel.k);
@@ -479,27 +494,32 @@ function planDetail(P, sel) {
   const rm = idx => { let dn = 0, dc = 0, dk = 0; for (const i of idx) if (keep[i]) { keep[i] = 0; dn += A.n[i]; dc += A.c[i]; dk += A.k[i]; } N -= dn; C -= dc; FN -= dn; FC -= dc; lost += dk; };
   const steps = [snap('Today')];
   const L = sel.run.L, stay = []; for (let i = 0; i < A.n.length; i++) if (A.nt[i] > L) stay.push(i);
-  if (L !== Infinity) { rm(stay); steps.push(snap('1. Maximum stay ' + L + ' nights')); }
+  let step = 0;
+  if (L !== Infinity) { rm(stay); steps.push(snap(++step + '. Maximum stay ' + L + ' nights')); }
   const mk = [...sel.run.free, ...picks.filter(p => p.x.type === 'mkt').map(p => p.x)];
   const cells = picks.filter(p => p.x.type === 'cell').map(p => p.x);
+  const clis = picks.filter(p => p.x.type === 'cli').map(p => p.x);
   for (const x of mk) rm(x.idx);
-  if (mk.length) steps.push(snap((L === Infinity ? '1' : '2') + '. Close flexible for ' + mk.length + ' markets'));
+  if (mk.length) steps.push(snap(++step + '. Close flexible for ' + mk.length + ' markets'));
   for (const x of cells) rm(x.idx);
-  if (cells.length) steps.push(snap((L === Infinity ? (mk.length ? '2' : '1') : (mk.length ? '3' : '2')) + '. ' + cells.length + ' market × hotel closures'));
+  if (cells.length) steps.push(snap(++step + '. ' + cells.length + ' market × hotel closures'));
+  for (const x of clis) rm(x.idx);
+  if (clis.length) steps.push(snap(++step + '. ' + clis.length + ' client × hotel closures'));
   const free = new Set(sel.run.free);
-  mk.sort((a, b) => b.n - a.n); cells.sort((a, b) => a.mkt.localeCompare(b.mkt) || b.n - a.n);
-  return { L, steps, mk, cells, free, N, C, lost, K: S.K, today: S.C / S.N };
+  mk.sort((a, b) => b.n - a.n); cells.sort((a, b) => a.mkt.localeCompare(b.mkt) || b.n - a.n); clis.sort((a, b) => a.mkt.localeCompare(b.mkt) || b.n - a.n);
+  return { L, steps, mk, cells, clis, free, N, C, lost, K: S.K, today: S.C / S.N };
 }
 
+function rulesOn() { const o = {}; document.querySelectorAll('#ruleBox input').forEach(i => o[i.dataset.rule] = i.checked); return o; }
 function schedulePlan() {
   clearTimeout(planTimer);
-  const f = getFilters();
-  const key = JSON.stringify([f.country, f.mc, f.city, f.prop, f.client, f.mkt, f.year, f.arr]);
+  const f = getFilters(), on = rulesOn();
+  const key = JSON.stringify([f.country, f.mc, f.city, f.prop, f.client, f.mkt, f.year, f.arr, on]);
   if (key === PLANKEY && PLAN !== undefined) { renderPlan(); return; }
   $('planCard').hidden = false; $('planBody').hidden = true; $('dlPlan').disabled = true;
   $('planStatus').textContent = 'Calculating the best rules…';
   planTimer = setTimeout(() => {
-    PLAN = computePlan(f); PLANKEY = key; renderPlan();
+    PLAN = computePlan(f, on); PLANKEY = key; renderPlan();
   }, 60);
 }
 
@@ -518,15 +538,14 @@ function renderPlan() {
   $('planStatus').textContent = ''; $('planBody').hidden = false; $('dlPlan').disabled = false;
   const k = (l, v, h) => '<div><span class="hint">' + l + '</span><b>' + v + '</b>' + (h ? '<span class="hint">' + h + '</span>' : '') + '</div>';
   const kEur = P.S.K;
-  $('planKpi').innerHTML = k('Cancellation rate today', fmtPct(D.today)) + k('Achievable rate', fmtPct(D.C / D.N), (D.today - D.C / D.N > 0 ? '−' : '+') + ((Math.abs(D.today - D.C / D.N)) * 100).toFixed(1) + ' points') +
+  $('planKpi').innerHTML = k('Cancellation rate today', fmtPct(D.today), 'without G2 clients') + k('Achievable rate', fmtPct(D.C / D.N), (D.today - D.C / D.N > 0 ? '−' : '+') + ((Math.abs(D.today - D.C / D.N)) * 100).toFixed(1) + ' points') +
     k('Revenue given up', fmtEur(D.lost), fmtPct(kEur ? D.lost / kEur : 0, 2) + ' of non-cancelled revenue') +
-    k('Rules', (D.L === Infinity ? 0 : 1) + ' stay limit · ' + D.mk.length + ' markets · ' + D.cells.length + ' hotel blocks');
+    k('Rules', (D.L === Infinity ? 'no stay limit' : 'max ' + D.L + ' nights') + ' · ' + D.mk.length + ' markets · ' + D.cells.length + ' market × hotel · ' + D.clis.length + ' client × hotel');
   let h = '<thead><tr><th>Max loss</th><th>Cancellation rate</th><th>Points gained</th><th>Revenue given up</th><th>Rules</th></tr></thead><tbody>';
   for (const bb of BUDGETS) {
     const s = pickAt(P, bb / 100); if (!s) { h += '<tr><td>' + bb + '%</td><td colspan="4" class="hint">not reachable</td></tr>'; continue; }
-    const nm = s.run.free.length + s.run.picks.slice(0, s.k).filter(p => p.x.type === 'mkt').length, nc = s.k - s.run.picks.slice(0, s.k).filter(p => p.x.type === 'mkt').length;
     const cur = Math.abs(bb / 100 - b) < 1e-9;
-    h += '<tr' + (cur ? ' style="font-weight:700;background:var(--paper)"' : '') + '><td>' + bb + '%</td><td>' + fmtPct(s.rate) + '</td><td>−' + ((P.S.C / P.S.N - s.rate) * 100).toFixed(1) + '</td><td>' + fmtEur(s.st.lost) + ' (' + fmtPct(kEur ? s.st.lost / kEur : 0, 2) + ')</td><td>' + (s.run.L === Infinity ? 'no stay limit' : 'max ' + s.run.L + ' nights') + ' · ' + nm + ' markets · ' + nc + ' hotel blocks</td></tr>';
+    h += '<tr' + (cur ? ' style="font-weight:700;background:var(--paper)"' : '') + '><td>' + bb + '%</td><td>' + fmtPct(s.rate) + '</td><td>−' + ((P.S.C / P.S.N - s.rate) * 100).toFixed(1) + '</td><td>' + fmtEur(s.st.lost) + ' (' + fmtPct(kEur ? s.st.lost / kEur : 0, 2) + ')</td><td>' + ruleText(s) + '</td></tr>';
   }
   $('balance').innerHTML = h + '</tbody>';
   h = '<thead><tr><th>Step</th><th>Total cancellation rate</th><th>Flexible cancellation rate</th><th>Revenue given up</th></tr></thead><tbody>';
@@ -539,6 +558,9 @@ function renderPlan() {
   $('cTitle').textContent = 'Close flexible for a market in specific hotels (' + D.cells.length + ')';
   $('cTable').innerHTML = D.cells.length ? '<thead><tr><th>Source market</th><th>Hotel</th><th>Room nights</th><th>Cancelled</th><th>Cancel %</th><th>Revenue given up</th></tr></thead><tbody>' +
     D.cells.map(x => '<tr><td>' + esc(x.mkt) + '</td><td>' + esc(x.prop) + '</td><td>' + fmtInt(x.n) + '</td><td>' + fmtInt(x.c) + '</td><td>' + fmtPct(x.c / x.n) + '</td><td>' + fmtEur(x.k) + '</td></tr>').join('') + '</tbody>' : '<tbody><tr><td class="empty">None</td></tr></tbody>';
+  $('lTitle').textContent = 'Close flexible for a client in specific hotels (' + D.clis.length + ')';
+  $('lTable').innerHTML = D.clis.length ? '<thead><tr><th>Client</th><th>Hotel</th><th>Room nights</th><th>Cancelled</th><th>Cancel %</th><th>Revenue given up</th></tr></thead><tbody>' +
+    D.clis.map(x => '<tr><td>' + esc(x.mkt) + '</td><td>' + esc(x.prop) + '</td><td>' + fmtInt(x.n) + '</td><td>' + fmtInt(x.c) + '</td><td>' + fmtPct(x.c / x.n) + '</td><td>' + fmtEur(x.k) + '</td></tr>').join('') + '</tbody>' : '<tbody><tr><td class="empty">None</td></tr></tbody>';
 }
 
 async function downloadPlan() {
@@ -553,6 +575,7 @@ async function downloadPlan() {
   [46, 20, 24, 28, 44].forEach((w, i) => ws.getColumn(i + 1).width = w);
   ws.getCell('A1').value = scopeName(f) + ': exclusion plan for the flexible rate'; ws.getCell('A1').font = ar({ bold: true, size: 14 });
   ws.getCell('A2').value = 'Room nights, ' + periodText(f) + '. Max revenue loss accepted: ' + (cur.b * 100).toFixed(1) + '% of non-cancelled revenue.'; ws.getCell('A2').font = ar({ color: { argb: 'FF555555' } });
+  ws.getCell('A4').value = 'Rules used: ' + [['stay', 'maximum stay'], ['mkt', 'source markets'], ['cell', 'market × hotel'], ['cli', 'client × hotel']].filter(x => rulesOn()[x[0]]).map(x => x[1]).join(', ') + '. G2 clients are not included.'; ws.getCell('A4').font = ar({ color: { argb: 'FF555555' } });
   ws.getCell('A3').value = 'Scope: Country ' + f.country + ' | Master city ' + f.mc + ' | City ' + f.city + ' | Property ' + f.prop + ' | Client ' + f.client + ' | Source market ' + f.mkt; ws.getCell('A3').font = ar({ color: { argb: 'FF555555' } });
   let r = 5; hd(ws, r++, ['Step (cumulative)', 'Total cancellation rate', 'Flexible cancellation rate', 'Revenue given up EUR', 'Revenue given up % of non-cancelled']);
   for (const s of D.steps) body(ws, r++, [s.lab, s.rate, s.flex, s.lost, kEur ? s.lost / kEur : 0], ['@', '0.0%', '0.0%', '€#,##0', '0.00%']);
@@ -562,8 +585,7 @@ async function downloadPlan() {
   hd(ws, r++, ['Max revenue loss', 'Cancellation rate', 'Points gained', 'Revenue given up EUR', 'Rules']);
   for (const bb of BUDGETS) {
     const s = pickAt(P, bb / 100); if (!s) continue;
-    const nm = s.run.free.length + s.run.picks.slice(0, s.k).filter(p => p.x.type === 'mkt').length, nc = s.k - s.run.picks.slice(0, s.k).filter(p => p.x.type === 'mkt').length;
-    body(ws, r++, [bb / 100, s.rate, (P.S.C / P.S.N - s.rate) * 100, s.st.lost, (s.run.L === Infinity ? 'no stay limit' : 'max ' + s.run.L + ' nights') + ' · ' + nm + ' markets · ' + nc + ' hotel blocks'], ['0.0%', '0.0%', '0.0', '€#,##0', '@']);
+    body(ws, r++, [bb / 100, s.rate, (P.S.C / P.S.N - s.rate) * 100, s.st.lost, ruleText(s)], ['0.0%', '0.0%', '0.0', '€#,##0', '@']);
   }
   const m = wb.addWorksheet('Markets to close', { views: [{ showGridLines: false, state: 'frozen', ySplit: 1 }] });
   [30, 18, 14, 12, 22].forEach((w, i) => m.getColumn(i + 1).width = w);
@@ -573,6 +595,10 @@ async function downloadPlan() {
   [22, 50, 18, 14, 12, 22].forEach((w, i) => c.getColumn(i + 1).width = w);
   hd(c, 1, ['Source market', 'Hotel', 'Room nights', 'Cancelled', 'Cancel %', 'Revenue given up EUR']);
   D.cells.forEach((x, i) => body(c, i + 2, [x.mkt, x.prop, x.n, x.c, x.c / x.n, x.k], ['@', '@', '#,##0', '#,##0', '0.0%', '€#,##0']));
+  const l = wb.addWorksheet('Client x hotel', { views: [{ showGridLines: false, state: 'frozen', ySplit: 1 }] });
+  [34, 50, 18, 14, 12, 22].forEach((w, i) => l.getColumn(i + 1).width = w);
+  hd(l, 1, ['Client', 'Hotel', 'Room nights', 'Cancelled', 'Cancel %', 'Revenue given up EUR']);
+  D.clis.forEach((x, i) => body(l, i + 2, [x.mkt, x.prop, x.n, x.c, x.c / x.n, x.k], ['@', '@', '#,##0', '#,##0', '0.0%', '€#,##0']));
   const buf = await wb.xlsx.writeBuffer();
   const url = URL.createObjectURL(new Blob([buf], { type: 'application/vnd.openxmlformats-officedocument.spreadsheetml.sheet' }));
   const a = document.createElement('a'); a.href = url;
@@ -617,6 +643,7 @@ $('fMc').onchange = () => { refreshOptions(1); render(); };
 $('fCity').onchange = () => { refreshOptions(2); render(); };
 ['fProp', 'fClient', 'fMkt', 'fRate', 'fYear', 'fArr'].forEach(id => $(id).onchange = render);
 $('minRn').oninput = () => { if (VIEW) renderRank(VIEW); };
+document.querySelectorAll('#ruleBox input').forEach(i => i.onchange = () => { if (!rulesOn().stay && !rulesOn().mkt && !rulesOn().cell && !rulesOn().cli) { i.checked = true; return; } schedulePlan(); });
 $('budget').oninput = () => { $('budgetR').value = $('budget').value; if (PLAN) renderPlan(); };
 $('budgetR').oninput = () => { $('budget').value = $('budgetR').value; if (PLAN) renderPlan(); };
 $('dlPlan').onclick = () => downloadPlan().catch(err => { $('loadErr').textContent = 'Excel download failed: ' + err.message; });
