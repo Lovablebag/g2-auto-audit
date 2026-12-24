@@ -1,0 +1,306 @@
+<!DOCTYPE html>
+<html lang="en">
+<head>
+<meta charset="utf-8">
+<meta name="viewport" content="width=device-width, initial-scale=1">
+<title>Promo Geo Mail · G2 Travel</title>
+<style>
+:root{--blue:#1A7DC4;--dkblue:#0F5A91;--bg:#f0f2f5;--surface:#ffffff;--border:#C0C8D8;--text:#1a1a2e;--muted:#6b7a99;--ink:#1a1a2e;--mute:#6b7a99;--line:#C0C8D8;--card:#fff;--paper:#f0f2f5;--teal:#1A7DC4}
+[data-theme="dark"]{--blue:#4AA3E0;--dkblue:#2a82c4;--bg:#0f1117;--surface:#1a1d27;--border:#2e3347;--text:#e8ecf5;--muted:#7a85a3;--ink:#e8ecf5;--mute:#7a85a3;--line:#2e3347;--card:#1a1d27;--paper:#0f1117;--teal:#4AA3E0}
+*{box-sizing:border-box}
+body{margin:0;background:var(--bg);color:var(--text);font-family:-apple-system,BlinkMacSystemFont,'Segoe UI',sans-serif;line-height:1.45;min-height:100vh}
+main{max-width:1280px;margin:0 auto;padding:28px}
+h2{font-size:1.6rem;margin:0 0 6px}
+.lead{color:var(--mute);margin:0 0 20px}
+.card{background:var(--card);border:1px solid var(--line);border-radius:10px;padding:18px;margin-bottom:16px}
+.grid{display:grid;grid-template-columns:repeat(auto-fit,minmax(220px,1fr));gap:14px}
+label{display:block;font-weight:600;font-size:.88rem;margin-bottom:4px}
+input,select,button{font:inherit;color:inherit}
+input,select{width:100%;border:1px solid var(--line);border-radius:7px;padding:7px 10px;background:var(--card)}
+.btn{border:1px solid var(--line);background:#fff;border-radius:7px;padding:8px 14px;cursor:pointer;font-weight:600}
+.btn.pri{background:var(--teal);color:#fff;border-color:var(--teal)}
+.btn:disabled{opacity:.5;cursor:not-allowed}
+.row{display:flex;gap:10px;align-items:center;flex-wrap:wrap}
+.hint{color:var(--mute);font-size:.85rem}
+.err{color:#b42318;font-weight:600}
+.ok{color:#067647}
+table{border-collapse:collapse;width:100%;font-size:.9rem}
+th,td{padding:6px 8px;border-bottom:1px solid #edf3f2;text-align:left}
+th{background:#fafcfc;font-weight:600;color:var(--mute)}
+.kpi{display:grid;grid-template-columns:repeat(auto-fit,minmax(160px,1fr));gap:12px}
+.kpi div{background:#f7faf9;border-radius:8px;padding:12px}
+.kpi b{display:block;font-size:1.3rem}
+progress{width:100%;height:10px}
+.tabs{display:flex;gap:8px;margin-bottom:12px;flex-wrap:wrap}
+textarea{font:inherit;color:inherit;width:100%;border:1px solid var(--line);border-radius:7px;padding:7px 10px;background:var(--card);resize:vertical}
+.btn{background:var(--card)}.btn.pri{background:var(--teal)}
+.checks{display:flex;gap:8px 18px;flex-wrap:wrap;margin-top:10px}
+.checks label{display:flex;gap:6px;align-items:center;font-weight:500;margin:0}
+.checks input{width:auto}
+.week{border-top:1px solid var(--line);padding:10px 0}
+.week:first-child{border-top:0}
+#mail{background:#fff;color:#000;border:1px solid var(--line);border-radius:8px;padding:20px;overflow:auto;margin-top:12px}
+#mail table{font-size:inherit;width:auto}
+</style>
+<link rel="stylesheet" href="./nav.css">
+</head>
+<body>
+<header class="header" id="g2-header" data-page="promo"></header>
+<script src="./nav.js"></script>
+<main>
+  <h2>Promo Geo Mail</h2>
+  <p class="lead">Geo discount requests per Contract Owner for upcoming sales promo weeks, ready to paste into Outlook. All processing stays in your browser.</p>
+
+  <section class="card">
+    <h3>1. Upload Daily Creations (last 6 months)</h3>
+    <label for="files">Daily Creations CSV</label>
+    <input id="files" type="file" accept=".csv,text/csv" multiple>
+    <p class="hint" id="fileInfo">Only Confirmed bookings are used, created in the 6 months up to the newest date in the files.</p>
+    <label for="master" style="margin-top:10px">Master List (optional: columns Property and DM)</label>
+    <input id="master" type="file" accept=".xlsx,.xls">
+    <p class="hint" id="masterInfo">Without it, the Contract Owner from Daily Creations is used.</p>
+  </section>
+
+  <section class="card">
+    <h3>2. Paste the promo schedule</h3>
+    <textarea id="schedule" rows="6" aria-label="Promo schedule" placeholder="4-Jan-27  10-Jan-27  Webbeds, Agoda, Joy Travel&#10;11-Jan-27  17-Jan-27  Nuitee, eDreams"></textarea>
+    <div id="weeks"></div>
+    <details style="margin-top:10px"><summary>Thresholds</summary>
+      <div class="grid" style="margin-top:8px">
+        <div><label for="minVolume">Min bookings per owner + destination</label><input id="minVolume" type="number" min="1" value="10"></div>
+        <div><label for="minMarket">Min bookings per source market</label><input id="minMarket" type="number" min="1" value="4"></div>
+        <div><label for="maxMarkets">Max source markets</label><input id="maxMarkets" type="number" min="1" value="5"></div>
+        <div><label for="discount">Discount asked (% at least)</label><input id="discount" type="number" min="0" step="0.5" value="2"></div>
+      </div>
+    </details>
+  </section>
+
+  <section class="card">
+    <h3>3. Choose Contract Owners</h3>
+    <div class="row"><button class="btn" id="all" type="button">Select all</button><button class="btn" id="none" type="button">Select none</button></div>
+    <div class="checks" id="owners"><span class="hint">Upload the file and paste the schedule first.</span></div>
+  </section>
+
+  <section class="card">
+    <h3>4. Copy the email</h3>
+    <details><summary>Wording and signature (saved in this browser)</summary>
+      <label for="intro" style="margin-top:8px">Introduction</label><textarea id="intro" rows="4"></textarea>
+      <label for="offer">What the sales side is offering</label><textarea id="offer" rows="3"></textarea>
+      <label for="signature">Signature (leave as is if Outlook adds yours)</label><textarea id="signature" rows="5"></textarea>
+    </details>
+    <div class="row" style="margin-top:12px">
+      <input id="subject" aria-label="Subject" style="flex:1;min-width:260px">
+      <button class="btn" id="copySubject" type="button">Copy subject</button>
+      <button class="btn pri" id="copy" type="button" disabled>Copy email</button>
+      <span class="ok" id="copied" role="status"></span>
+    </div>
+    <div id="mail" hidden></div>
+  </section>
+</main>
+<script src="https://cdnjs.cloudflare.com/ajax/libs/PapaParse/5.4.1/papaparse.min.js"></script>
+<script src="https://cdnjs.cloudflare.com/ajax/libs/xlsx/0.18.5/xlsx.full.min.js"></script>
+<script src="./promo-core.js"></script>
+<script>
+'use strict';
+const $ = id => document.getElementById(id);
+const C = window.PromoCore;
+const esc = s => String(s == null ? '' : s).replace(/[&<>"']/g, c => ({'&':'&amp;','<':'&lt;','>':'&gt;','"':'&quot;',"'":'&#39;'}[c]));
+const store = {
+  get(k, d){ try { const v = JSON.parse(localStorage.getItem('g2.promo.' + k)); return v == null ? d : v; } catch (e) { return d; } },
+  set(k, v){ try { localStorage.setItem('g2.promo.' + k, JSON.stringify(v)); } catch (e) {} }
+};
+let BOOKINGS = [], CLIENTS = [], DM = null, ROWS = [], WEEKS = [];
+const off = new Set(store.get('ownersOff', []));
+const dropped = new Set();   // "weekStart|client" unticked by the user
+
+const DEFAULTS = {
+  intro: 'Our sales team has client promotions planned for the weeks below. To make the most of them with minimal extra effort on the contract side, please negotiate a small geo discount with your properties for the Source Markets listed under your name.',
+  offer: 'Each week, the clients below are in promo. A geo discount on their key Source Markets, for the same dates, lets us use that visibility to win more bookings.',
+  signature: 'Best regards,'
+};
+['intro','offer','signature'].forEach(k => {
+  $(k).value = store.get(k, DEFAULTS[k]);
+  $(k).addEventListener('input', () => { store.set(k, $(k).value); render(); });
+});
+
+function parseCsv(file, rows, stats){
+  return new Promise((resolve, reject) => {
+    let checked = false;
+    Papa.parse(file, {
+      header: true, skipEmptyLines: true,
+      chunk: (res, parser) => {
+        if (!checked) {
+          checked = true;
+          const need = ['Created (UTC)','Booking ID','Client Name','Source Market','Contract Owner','Country','Property','Status'];
+          const miss = need.filter(n => !res.meta.fields.includes(n));
+          if (miss.length) { parser.abort(); reject(new Error(file.name + ' is missing: ' + miss.join(', '))); return; }
+        }
+        for (const r of res.data) {
+          const created = String(r['Created (UTC)'] || '').slice(0, 10);
+          if (/^\d{4}-\d{2}-\d{2}$/.test(created) && created > stats.max) stats.max = created;
+          if (String(r.Status).trim() !== 'Confirmed') continue;
+          rows.push({ created, id: r['Booking ID'], client: String(r['Client Name'] || '').trim(), market: String(r['Source Market'] || '').trim(),
+            owner: String(r['Contract Owner'] || '').replace(/\s+/g, ' ').trim(), country: String(r.Country || '').trim(), property: String(r.Property || '') });
+        }
+      },
+      complete: resolve, error: reject
+    });
+  });
+}
+
+let loadId = 0;
+$('files').addEventListener('change', async e => {
+  const files = [...e.target.files], mine = ++loadId;
+  BOOKINGS = []; CLIENTS = []; refresh();
+  if (!files.length) return;
+  const rows = [], stats = { max: '' };
+  $('fileInfo').className = 'hint'; $('fileInfo').textContent = 'Reading…';
+  try {
+    for (const f of files) await parseCsv(f, rows, stats);
+    if (mine !== loadId) return;
+    if (!stats.max) throw new Error('No readable "Created (UTC)" dates found.');
+    const from = C.sixMonthsBefore(stats.max);
+    BOOKINGS = rows.filter(r => r.created >= from);
+    CLIENTS = [...new Set(BOOKINGS.map(r => r.client))].filter(Boolean).sort();
+    const first = BOOKINGS.reduce((a, r) => r.created < a ? r.created : a, stats.max);
+    DATA_RANGE = [first, stats.max];
+    $('fileInfo').textContent = BOOKINGS.length.toLocaleString('en-GB') + ' confirmed rows, created ' + C.longRange(first, stats.max) + '.';
+  } catch (err) {
+    if (mine !== loadId) return;
+    $('fileInfo').className = 'err'; $('fileInfo').textContent = err.message;
+  }
+  refresh();
+});
+let DATA_RANGE = null;
+
+$('master').addEventListener('change', async e => {
+  const f = e.target.files[0];
+  DM = null; $('masterInfo').className = 'hint';
+  $('masterInfo').textContent = 'Without it, the Contract Owner from Daily Creations is used.';
+  if (f) {
+    try {
+      const wb = XLSX.read(await f.arrayBuffer());
+      const map = new Map();
+      for (const name of wb.SheetNames) {
+        for (const row of XLSX.utils.sheet_to_json(wb.Sheets[name], { defval: '' })) {
+          const get = n => { const k = Object.keys(row).find(x => x.trim().toLowerCase() === n); return k ? String(row[k]).trim() : ''; };
+          if (get('property') && get('dm')) map.set(get('property').toLowerCase(), get('dm').replace(/\s+/g, ' '));
+        }
+      }
+      if (!map.size) throw new Error('No rows with both Property and DM found.');
+      DM = map; $('masterInfo').textContent = map.size.toLocaleString('en-GB') + ' properties with a DM loaded.';
+    } catch (err) { $('masterInfo').className = 'err'; $('masterInfo').textContent = 'Master List not used: ' + err.message; }
+  }
+  refresh();
+});
+
+function refresh(){
+  WEEKS = C.parseSchedule($('schedule').value).map(w => {
+    const matches = w.names.map(n => ({ name: n, found: C.matchClient(n, CLIENTS) }));
+    const bad = !w.start || !w.end || w.end < w.start;
+    const clients = [...new Set(matches.flatMap(m => m.found))].filter(c => !dropped.has(w.start + '|' + c));
+    return { start: w.start, end: w.end, names: w.names, raw: w.raw, matches, clients, bad };
+  });
+  $('weeks').innerHTML = WEEKS.map(w => {
+    if (w.bad) return '<div class="week err">Check these dates: ' + esc(w.raw) + '</div>';
+    const found = [...new Set(w.matches.flatMap(m => m.found))];
+    const missing = w.matches.filter(m => !m.found.length).map(m => m.name);
+    return '<div class="week"><b>' + esc(C.longRange(w.start, w.end)) + '</b>' +
+      (CLIENTS.length ? '<div class="checks">' + found.map(c => '<label><input type="checkbox" data-w="' + w.start + '" value="' + esc(c) + '"' +
+        (dropped.has(w.start + '|' + c) ? '' : ' checked') + '>' + esc(c) + '</label>').join('') + '</div>' +
+        (missing.length ? '<div class="err">Not found in the file: ' + esc(missing.join(', ')) + '</div>' : '')
+      : '<div class="hint">' + esc(w.names.join(', ')) + '</div>') + '</div>';
+  }).join('') || ($('schedule').value.trim() ? '<p class="err">No week found. Each week needs a start date, an end date and client names.</p>' : '');
+  const opt = { minVolume: +$('minVolume').value || 1, minMarket: +$('minMarket').value || 1, maxMarkets: +$('maxMarkets').value || 1 };
+  ROWS = C.analyze(BOOKINGS, WEEKS.filter(w => !w.bad), opt, DM);
+  const owners = [...new Set(ROWS.map(r => r.owner))];
+  $('owners').innerHTML = owners.map(o => '<label><input type="checkbox" value="' + esc(o) + '"' + (off.has(o) ? '' : ' checked') + '>' + esc(o) +
+    ' <span class="hint">(' + ROWS.filter(r => r.owner === o).length + ')</span></label>').join('') ||
+    '<span class="hint">' + (BOOKINGS.length && WEEKS.length ? 'No Contract Owner reaches the thresholds.' : 'Upload the file and paste the schedule first.') + '</span>';
+  const valid = WEEKS.filter(w => !w.bad);
+  $('subject').value = valid.length ? 'Geo discount requests for upcoming sales promo weeks (' + C.longRange(valid[0].start, valid.map(w => w.end).sort().pop()) + ')' : '';
+  render();
+}
+
+function mailHtml(){
+  const rows = ROWS.filter(r => !off.has(r.owner));
+  if (!rows.length) return '';
+  const font = 'font-family:Calibri,Arial,sans-serif;font-size:11pt;color:#000000';
+  const p = t => '<p style="margin:0 0 10px 0">' + esc(t).replace(/\n/g, '<br>') + '</p>';
+  const h = t => '<p style="margin:16px 0 6px 0;font-weight:bold;color:#1F4E79">' + esc(t) + '</p>';
+  const cell = (t, bg) => '<td bgcolor="' + bg + '" style="border:1px solid #B7C9DD;padding:4px 8px;background:' + bg + '">' + t + '</td>';
+  const th = (t, w) => '<th align="left" width="' + w + '" bgcolor="#1F4E79" style="border:1px solid #B7C9DD;padding:4px 8px;background:#1F4E79;color:#FFFFFF">' + t + '</th>';
+  const pct = esc($('discount').value || '2');
+  let html = p('Dear all,') + p($('intro').value) + h('What the sales side is offering') + p($('offer').value) + h('Promo calendar') + '<ul style="margin:0 0 10px 0">' +
+    WEEKS.filter(w => !w.bad).map(w => '<li><b>' + esc(C.longRange(w.start, w.end)) + ':</b> ' + esc(w.names.join(', ')) + '</li>').join('') + '</ul>' +
+    h('How we worked out the geo request') +
+    p('We took the confirmed bookings of each week’s promo clients, created ' + (DATA_RANGE ? C.longRange(DATA_RANGE[0], DATA_RANGE[1]) : '') +
+      ', and grouped them by Contract Owner and destination. A destination is listed where there are at least ' + $('minVolume').value +
+      ' bookings, showing up to ' + $('maxMarkets').value + ' Source Markets with at least ' + $('minMarket').value + ' bookings each, largest first.');
+  for (const owner of [...new Set(rows.map(r => r.owner))]) {
+    html += h(owner) + '<table width="760" cellspacing="0" cellpadding="0" style="width:760px;border-collapse:collapse;' + font + '"><tr>' +
+      th('Destination (Country)', 130) + th('Source Markets to Negotiate<br>(ask: at least ' + pct + '% off, combinable with other offers)', 430) + th('BW-Start Date', 100) + th('BW-End Date', 100) + '</tr>' +
+      rows.filter(r => r.owner === owner).map((r, i) => {
+        const bg = i % 2 ? '#EAF1F8' : '#FFFFFF';
+        return '<tr>' + cell(esc(r.country), bg) + cell(esc(r.markets.join(', ')), bg) + cell(r.start, bg) + cell(r.end, bg) + '</tr>';
+      }).join('') + '</table>';
+  }
+  return '<div style="' + font + '">' + html + '<p style="margin:16px 0 0 0">' + esc($('signature').value).replace(/\n/g, '<br>') + '</p></div>';
+}
+
+function render(){
+  const html = mailHtml();
+  $('mail').innerHTML = html; $('mail').hidden = !html; $('copy').disabled = !html; $('copied').textContent = '';
+}
+
+async function copyEmail(){
+  const node = $('mail');
+  try {
+    await navigator.clipboard.write([new ClipboardItem({
+      'text/html': new Blob([node.innerHTML], { type: 'text/html' }),
+      'text/plain': new Blob([node.innerText], { type: 'text/plain' })
+    })]);
+  } catch (e) {
+    const range = document.createRange(); range.selectNodeContents(node);
+    const sel = getSelection(); sel.removeAllRanges(); sel.addRange(range);
+    const ok = document.execCommand('copy'); sel.removeAllRanges();
+    if (!ok) { $('copied').textContent = 'Copy failed. Select the email below and copy it.'; return; }
+  }
+  $('copied').textContent = 'Copied. Paste into Outlook.';
+}
+
+$('copy').addEventListener('click', copyEmail);
+$('copySubject').addEventListener('click', () => navigator.clipboard.writeText($('subject').value).then(() => { $('copied').textContent = 'Subject copied.'; }));
+$('schedule').addEventListener('input', () => { dropped.clear(); refresh(); });
+['minVolume','minMarket','maxMarkets','discount'].forEach(id => $(id).addEventListener('input', refresh));
+$('weeks').addEventListener('change', e => {
+  const k = e.target.dataset.w + '|' + e.target.value;
+  if (e.target.checked) dropped.delete(k); else dropped.add(k);
+  refresh();
+});
+$('owners').addEventListener('change', e => {
+  if (e.target.checked) off.delete(e.target.value); else off.add(e.target.value);
+  store.set('ownersOff', [...off]); render();
+});
+function setAll(on){
+  $('owners').querySelectorAll('input').forEach(i => { i.checked = on; if (on) off.delete(i.value); else off.add(i.value); });
+  store.set('ownersOff', [...off]); render();
+}
+$('all').addEventListener('click', () => setAll(true));
+$('none').addEventListener('click', () => setAll(false));
+</script>
+<script>
+(function(){
+  var btn=document.getElementById('dark-toggle');
+  var root=document.documentElement;
+  var dark=localStorage.getItem('aa-dark')==='1';
+  function apply(d){
+    if(d){ root.setAttribute('data-theme','dark'); btn.textContent='☀️ Light'; }
+    else { root.removeAttribute('data-theme'); btn.textContent='🌙 Dark'; }
+  }
+  apply(dark);
+  btn.addEventListener('click',function(){ dark=!dark; localStorage.setItem('aa-dark',dark?'1':'0'); apply(dark); });
+})();
+</script>
+</body>
+</html>
