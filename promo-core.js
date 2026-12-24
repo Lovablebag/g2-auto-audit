@@ -46,15 +46,15 @@
     return t.toISOString().slice(0, 10);
   }
 
-  /* bookings: confirmed only, {id, client, market, owner, country, property}; weeks: {start,end,clients:[...]} */
-  function analyze(bookings, weeks, opt, dmByProperty) {
+  /* bookings: confirmed only, {id, client, market, owner, country}; weeks: {start,end,clients:[...]} */
+  function analyze(bookings, weeks, opt) {
     var out = [];
     weeks.forEach(function (w) {
       var want = new Set(w.clients), seen = new Set(), groups = new Map();
       bookings.forEach(function (b) {
         if (!want.has(b.client) || (b.id && seen.has(b.id))) return;
         seen.add(b.id);
-        var owner = (dmByProperty && dmByProperty.get(b.property.trim().toLowerCase())) || b.owner;
+        var owner = b.owner;
         if (!owner || !b.country) return;
         var k = owner + '\u0000' + b.country, g = groups.get(k);
         if (!g) groups.set(k, g = { owner: owner, country: b.country, n: 0, markets: new Map() });
