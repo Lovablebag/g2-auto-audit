@@ -56,9 +56,6 @@ textarea{font:inherit;color:inherit;width:100%;border:1px solid var(--line);bord
     <label for="files">Daily Creations CSV</label>
     <input id="files" type="file" accept=".csv,text/csv" multiple>
     <p class="hint" id="fileInfo">Only Confirmed bookings are used, created in the 6 months up to the newest date in the files.</p>
-    <label for="master" style="margin-top:10px">Master List (optional: columns Property and DM)</label>
-    <input id="master" type="file" accept=".xlsx,.xls">
-    <p class="hint" id="masterInfo">Without it, the Contract Owner from Daily Creations is used.</p>
   </section>
 
   <section class="card">
@@ -98,7 +95,6 @@ textarea{font:inherit;color:inherit;width:100%;border:1px solid var(--line);bord
   </section>
 </main>
 <script src="https://cdnjs.cloudflare.com/ajax/libs/PapaParse/5.4.1/papaparse.min.js"></script>
-<script src="https://cdnjs.cloudflare.com/ajax/libs/xlsx/0.18.5/xlsx.full.min.js"></script>
 <script src="./promo-core.js"></script>
 <script>
 'use strict';
@@ -109,7 +105,7 @@ const store = {
   get(k, d){ try { const v = JSON.parse(localStorage.getItem('g2.promo.' + k)); return v == null ? d : v; } catch (e) { return d; } },
   set(k, v){ try { localStorage.setItem('g2.promo.' + k, JSON.stringify(v)); } catch (e) {} }
 };
-let BOOKINGS = [], CLIENTS = [], DM = null, ROWS = [], WEEKS = [];
+let BOOKINGS = [], CLIENTS = [], ROWS = [], WEEKS = [];
 const off = new Set(store.get('ownersOff', []));
 const dropped = new Set();   // "weekStart|client" unticked by the user
 
@@ -131,7 +127,7 @@ function parseCsv(file, rows, stats){
       chunk: (res, parser) => {
         if (!checked) {
           checked = true;
-          const need = ['Created (UTC)','Booking ID','Client Name','Source Market','Contract Owner','Country','Property','Status'];
+          const need = ['Created (UTC)','Booking ID','Client Name','Source Market','Contract Owner','Country','Status'];
           const miss = need.filter(n => !res.meta.fields.includes(n));
           if (miss.length) { parser.abort(); reject(new Error(file.name + ' is missing: ' + miss.join(', '))); return; }
         }
@@ -140,7 +136,7 @@ function parseCsv(file, rows, stats){
           if (/^\d{4}-\d{2}-\d{2}$/.test(created) && created > stats.max) stats.max = created;
           if (String(r.Status).trim() !== 'Confirmed') continue;
           rows.push({ created, id: r['Booking ID'], client: String(r['Client Name'] || '').trim(), market: String(r['Source Market'] || '').trim(),
-            owner: String(r['Contract Owner'] || '').replace(/\s+/g, ' ').trim(), country: String(r.Country || '').trim(), property: String(r.Property || '') });
+            owner: String(r['Contract Owner'] || '').replace(/\s+/g, ' ').trim(), country: String(r.Country || '').trim() });
         }
       },
       complete: resolve, error: reject
@@ -173,27 +169,6 @@ $('files').addEventListener('change', async e => {
 });
 let DATA_RANGE = null;
 
-$('master').addEventListener('change', async e => {
-  const f = e.target.files[0];
-  DM = null; $('masterInfo').className = 'hint';
-  $('masterInfo').textContent = 'Without it, the Contract Owner from Daily Creations is used.';
-  if (f) {
-    try {
-      const wb = XLSX.read(await f.arrayBuffer());
-      const map = new Map();
-      for (const name of wb.SheetNames) {
-        for (const row of XLSX.utils.sheet_to_json(wb.Sheets[name], { defval: '' })) {
-          const get = n => { const k = Object.keys(row).find(x => x.trim().toLowerCase() === n); return k ? String(row[k]).trim() : ''; };
-          if (get('property') && get('dm')) map.set(get('property').toLowerCase(), get('dm').replace(/\s+/g, ' '));
-        }
-      }
-      if (!map.size) throw new Error('No rows with both Property and DM found.');
-      DM = map; $('masterInfo').textContent = map.size.toLocaleString('en-GB') + ' properties with a DM loaded.';
-    } catch (err) { $('masterInfo').className = 'err'; $('masterInfo').textContent = 'Master List not used: ' + err.message; }
-  }
-  refresh();
-});
-
 function refresh(){
   WEEKS = C.parseSchedule($('schedule').value).map(w => {
     const matches = w.names.map(n => ({ name: n, found: C.matchClient(n, CLIENTS) }));
@@ -212,7 +187,7 @@ function refresh(){
       : '<div class="hint">' + esc(w.names.join(', ')) + '</div>') + '</div>';
   }).join('') || ($('schedule').value.trim() ? '<p class="err">No week found. Each week needs a start date, an end date and client names.</p>' : '');
   const opt = { minVolume: +$('minVolume').value || 1, minMarket: +$('minMarket').value || 1, maxMarkets: +$('maxMarkets').value || 1 };
-  ROWS = C.analyze(BOOKINGS, WEEKS.filter(w => !w.bad), opt, DM);
+  ROWS = C.analyze(BOOKINGS, WEEKS.filter(w => !w.bad), opt);
   const owners = [...new Set(ROWS.map(r => r.owner))];
   $('owners').innerHTML = owners.map(o => '<label><input type="checkbox" value="' + esc(o) + '"' + (off.has(o) ? '' : ' checked') + '>' + esc(o) +
     ' <span class="hint">(' + ROWS.filter(r => r.owner === o).length + ')</span></label>').join('') ||
