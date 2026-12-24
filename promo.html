@@ -59,9 +59,9 @@ textarea{font:inherit;color:inherit;width:100%;border:1px solid var(--line);bord
   </section>
 
   <section class="card">
-    <h3>2. Paste the promo schedule</h3>
-    <textarea id="schedule" rows="6" aria-label="Promo schedule" placeholder="4-Jan-27  10-Jan-27  Webbeds, Agoda, Joy Travel&#10;11-Jan-27  17-Jan-27  Nuitee, eDreams"></textarea>
+    <h3>2. Set the promo weeks</h3>
     <div id="weeks"></div>
+    <button class="btn" id="addWeek" type="button">+ Add week</button>
     <details style="margin-top:10px"><summary>Thresholds</summary>
       <div class="grid" style="margin-top:8px">
         <div><label for="minVolume">Min bookings per owner + destination</label><input id="minVolume" type="number" min="1" value="10"></div>
@@ -75,7 +75,7 @@ textarea{font:inherit;color:inherit;width:100%;border:1px solid var(--line);bord
   <section class="card">
     <h3>3. Choose Contract Owners</h3>
     <div class="row"><button class="btn" id="all" type="button">Select all</button><button class="btn" id="none" type="button">Select none</button></div>
-    <div class="checks" id="owners"><span class="hint">Upload the file and paste the schedule first.</span></div>
+    <div class="checks" id="owners"><span class="hint">Upload the file and add the clients for each week first.</span></div>
   </section>
 
   <section class="card">
@@ -169,31 +169,52 @@ $('files').addEventListener('change', async e => {
 });
 let DATA_RANGE = null;
 
+const addDays = (iso, n) => { const t = new Date(iso + 'T00:00:00Z'); t.setUTCDate(t.getUTCDate() + n); return t.toISOString().slice(0, 10); };
+const now = new Date();
+const today = new Date(Date.UTC(now.getFullYear(), now.getMonth(), now.getDate())).toISOString().slice(0, 10);
+const thisMonday = addDays(today, -((new Date(today + 'T00:00:00Z').getUTCDay() + 6) % 7));
+const MONDAYS = Array.from({ length: 53 }, (_, i) => addDays(thisMonday, i * 7));
+
+function addWeek(){
+  const last = $('weeks').lastElementChild;
+  const next = last ? addDays(last.querySelector('select').value, 7) : addDays(thisMonday, 7);
+  const row = document.createElement('div');
+  row.className = 'week';
+  row.innerHTML = '<div class="row"><select aria-label="Week" style="width:auto">' +
+    MONDAYS.map(m => '<option value="' + m + '">' + esc(C.longRange(m, addDays(m, 6))) + '</option>').join('') + '</select>' +
+    '<input type="text" aria-label="Clients on promo" placeholder="Clients on promo, separated by commas" style="flex:1;width:auto;min-width:240px">' +
+    '<button class="btn" type="button" data-remove>Remove</button></div><div class="matches"></div>';
+  row.querySelector('select').value = MONDAYS.includes(next) ? next : MONDAYS[MONDAYS.length - 1];
+  $('weeks').appendChild(row);
+  refresh();
+}
+
 function refresh(){
-  WEEKS = C.parseSchedule($('schedule').value).map(w => {
-    const matches = w.names.map(n => ({ name: n, found: C.matchClient(n, CLIENTS) }));
-    const bad = !w.start || !w.end || w.end < w.start;
-    const clients = [...new Set(matches.flatMap(m => m.found))].filter(c => !dropped.has(w.start + '|' + c));
-    return { start: w.start, end: w.end, names: w.names, raw: w.raw, matches, clients, bad };
-  });
-  $('weeks').innerHTML = WEEKS.map(w => {
-    if (w.bad) return '<div class="week err">Check these dates: ' + esc(w.raw) + '</div>';
-    const found = [...new Set(w.matches.flatMap(m => m.found))];
-    const missing = w.matches.filter(m => !m.found.length).map(m => m.name);
-    return '<div class="week"><b>' + esc(C.longRange(w.start, w.end)) + '</b>' +
-      (CLIENTS.length ? '<div class="checks">' + found.map(c => '<label><input type="checkbox" data-w="' + w.start + '" value="' + esc(c) + '"' +
-        (dropped.has(w.start + '|' + c) ? '' : ' checked') + '>' + esc(c) + '</label>').join('') + '</div>' +
-        (missing.length ? '<div class="err">Not found in the file: ' + esc(missing.join(', ')) + '</div>' : '')
-      : '<div class="hint">' + esc(w.names.join(', ')) + '</div>') + '</div>';
-  }).join('') || ($('schedule').value.trim() ? '<p class="err">No week found. Each week needs a start date, an end date and client names.</p>' : '');
+  const byStart = new Map();
+  for (const row of $('weeks').children) {
+    const start = row.querySelector('select').value;
+    const names = C.splitClients(row.querySelector('input[type=text]').value);
+    const matches = names.map(n => ({ name: n, found: C.matchClient(n, CLIENTS) }));
+    const found = [...new Set(matches.flatMap(m => m.found))];
+    const missing = matches.filter(m => !m.found.length).map(m => m.name);
+    row.querySelector('.matches').innerHTML = !CLIENTS.length || !names.length ? '' :
+      '<div class="checks">' + found.map(c => '<label><input type="checkbox" data-w="' + start + '" value="' + esc(c) + '"' +
+        (dropped.has(start + '|' + c) ? '' : ' checked') + '>' + esc(c) + '</label>').join('') + '</div>' +
+      (missing.length ? '<div class="err">Not found in the file: ' + esc(missing.join(', ')) + '</div>' : '');
+    if (!names.length) continue;
+    const w = byStart.get(start) || { start, end: addDays(start, 6), names: [], clients: [] };
+    w.names = [...new Set([...w.names, ...names])];
+    w.clients = [...new Set([...w.clients, ...found.filter(c => !dropped.has(start + '|' + c))])];
+    byStart.set(start, w);
+  }
+  WEEKS = [...byStart.values()].sort((a, b) => a.start.localeCompare(b.start));
   const opt = { minVolume: +$('minVolume').value || 1, minMarket: +$('minMarket').value || 1, maxMarkets: +$('maxMarkets').value || 1 };
-  ROWS = C.analyze(BOOKINGS, WEEKS.filter(w => !w.bad), opt);
+  ROWS = C.analyze(BOOKINGS, WEEKS, opt);
   const owners = [...new Set(ROWS.map(r => r.owner))];
   $('owners').innerHTML = owners.map(o => '<label><input type="checkbox" value="' + esc(o) + '"' + (off.has(o) ? '' : ' checked') + '>' + esc(o) +
     ' <span class="hint">(' + ROWS.filter(r => r.owner === o).length + ')</span></label>').join('') ||
-    '<span class="hint">' + (BOOKINGS.length && WEEKS.length ? 'No Contract Owner reaches the thresholds.' : 'Upload the file and paste the schedule first.') + '</span>';
-  const valid = WEEKS.filter(w => !w.bad);
-  $('subject').value = valid.length ? 'Geo discount requests for upcoming sales promo weeks (' + C.longRange(valid[0].start, valid.map(w => w.end).sort().pop()) + ')' : '';
+    '<span class="hint">' + (BOOKINGS.length && WEEKS.length ? 'No Contract Owner reaches the thresholds.' : 'Upload the file and add the clients for each week first.') + '</span>';
+  $('subject').value = WEEKS.length ? 'Geo discount requests for upcoming sales promo weeks (' + C.longRange(WEEKS[0].start, WEEKS[WEEKS.length - 1].end) + ')' : '';
   render();
 }
 
@@ -207,7 +228,7 @@ function mailHtml(){
   const th = (t, w) => '<th align="left" width="' + w + '" bgcolor="#1F4E79" style="border:1px solid #B7C9DD;padding:4px 8px;background:#1F4E79;color:#FFFFFF">' + t + '</th>';
   const pct = esc($('discount').value || '2');
   let html = p('Dear all,') + p($('intro').value) + h('What the sales side is offering') + p($('offer').value) + h('Promo calendar') + '<ul style="margin:0 0 10px 0">' +
-    WEEKS.filter(w => !w.bad).map(w => '<li><b>' + esc(C.longRange(w.start, w.end)) + ':</b> ' + esc(w.names.join(', ')) + '</li>').join('') + '</ul>' +
+    WEEKS.map(w => '<li><b>' + esc(C.longRange(w.start, w.end)) + ':</b> ' + esc(w.names.join(', ')) + '</li>').join('') + '</ul>' +
     h('How we worked out the geo request') +
     p('We took the confirmed bookings of each week’s promo clients, created ' + (DATA_RANGE ? C.longRange(DATA_RANGE[0], DATA_RANGE[1]) : '') +
       ', and grouped them by Contract Owner and destination. A destination is listed where there are at least ' + $('minVolume').value +
@@ -246,9 +267,13 @@ async function copyEmail(){
 
 $('copy').addEventListener('click', copyEmail);
 $('copySubject').addEventListener('click', () => navigator.clipboard.writeText($('subject').value).then(() => { $('copied').textContent = 'Subject copied.'; }));
-$('schedule').addEventListener('input', () => { dropped.clear(); refresh(); });
+$('addWeek').addEventListener('click', addWeek);
+$('weeks').addEventListener('input', e => { if (e.target.type === 'text') refresh(); });
+$('weeks').addEventListener('click', e => { if (e.target.hasAttribute('data-remove')) { e.target.closest('.week').remove(); refresh(); } });
 ['minVolume','minMarket','maxMarkets','discount'].forEach(id => $(id).addEventListener('input', refresh));
 $('weeks').addEventListener('change', e => {
+  if (e.target.tagName === 'SELECT') return refresh();
+  if (e.target.type !== 'checkbox') return;
   const k = e.target.dataset.w + '|' + e.target.value;
   if (e.target.checked) dropped.delete(k); else dropped.add(k);
   refresh();
@@ -263,6 +288,7 @@ function setAll(on){
 }
 $('all').addEventListener('click', () => setAll(true));
 $('none').addEventListener('click', () => setAll(false));
+addWeek();
 </script>
 <script>
 (function(){
