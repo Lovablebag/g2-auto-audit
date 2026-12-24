@@ -1,29 +1,10 @@
 /* Promo Geo Mail: pure logic (no DOM), used by promo.html. */
 (function (root) {
   var MON = ['january','february','march','april','may','june','july','august','september','october','november','december'];
-  var D = '(?:\\d{4}-\\d{2}-\\d{2}|\\d{1,2}[-\\s\\/][A-Za-z]{3,9}[-\\s\\/]\\d{2,4}|\\d{1,2}\\/\\d{1,2}\\/\\d{2,4})';
   var ALIASES = { tripcom: ['tripcom', 'trippackage'] };
 
-  function isoDate(s) {
-    var y, m, d, p;
-    if (/^\d{4}-/.test(s)) { p = s.split('-'); y = +p[0]; m = +p[1]; d = +p[2]; }
-    else {
-      p = s.split(/[-\s\/]+/); d = +p[0]; y = +p[2]; if (y < 100) y += 2000;
-      m = /^\d+$/.test(p[1]) ? +p[1] : MON.findIndex(function (n) { return n.indexOf(p[1].toLowerCase().slice(0, 3)) === 0; }) + 1;
-    }
-    var t = new Date(Date.UTC(y, m - 1, d));
-    if (!m || t.getUTCMonth() !== m - 1 || t.getUTCDate() !== d) return null;
-    return t.toISOString().slice(0, 10);
-  }
-
-  function parseSchedule(text) {
-    var re = new RegExp('(' + D + ')[\\s|–—]*(?:to\\s+|-\\s+)?(' + D + ')', 'g'), hits = [], m;
-    while ((m = re.exec(text))) hits.push({ s: isoDate(m[1]), e: isoDate(m[2]), at: m.index, end: re.lastIndex, raw: m[0] });
-    return hits.map(function (h, i) {
-      var body = text.slice(h.end, i + 1 < hits.length ? hits[i + 1].at : text.length);
-      var names = body.split(/[,;\/+\n|\t]+/).map(function (x) { return x.trim(); }).filter(function (x) { return /[A-Za-z0-9]/.test(x); });
-      return { start: h.s, end: h.e, names: names, raw: h.raw };
-    }).sort(function (a, b) { return String(a.start).localeCompare(String(b.start)); });
+  function splitClients(text) {
+    return String(text).split(/[,;\/+\n|\t]+/).map(function (x) { return x.trim(); }).filter(function (x) { return /[A-Za-z0-9]/.test(x); });
   }
 
   function norm(s) { return String(s || '').toLowerCase().replace(/[^a-z0-9]/g, ''); }
@@ -80,6 +61,6 @@
     return x.getUTCDate() + '–' + tail;
   }
 
-  var api = { parseSchedule: parseSchedule, matchClient: matchClient, analyze: analyze, sixMonthsBefore: sixMonthsBefore, longRange: longRange };
+  var api = { splitClients: splitClients, matchClient: matchClient, analyze: analyze, sixMonthsBefore: sixMonthsBefore, longRange: longRange };
   if (typeof module !== 'undefined') module.exports = api; else root.PromoCore = api;
 })(this);
