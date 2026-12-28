@@ -94,6 +94,7 @@ table.rbt td:nth-child(3),table.rbt td:nth-child(4),table.rbt td:nth-child(6),ta
         <button class="btn btn-primary" id="btn-audit" disabled>Audit property</button>
         <button class="btn btn-secondary" id="btn-reset">Reset</button>
         <button class="btn btn-secondary" id="btn-report" title="PowerPoint with every tab for the current selection">⬇ Download report</button>
+        <button class="btn btn-secondary" id="btn-workbook" title="Excel workbook with the current filters and date ranges. Built on this computer, takes a few minutes.">⬇ Download workbook</button>
         
       </div>
       <div class="filters" style="margin-top:12px;padding-top:12px;border-top:1px solid var(--line)">
@@ -106,6 +107,7 @@ table.rbt td:nth-child(3),table.rbt td:nth-child(4),table.rbt td:nth-child(6),ta
         <button class="btn btn-secondary" id="rg-clear" title="Back to the default comparison">Clear ranges</button>
       </div>
       <div id="rg-note" style="font-size:12px;color:var(--muted);margin-top:8px"></div>
+      <div id="wb-note" class="hidden" role="status" style="font-size:12px;margin-top:8px"></div>
     </div>
     <div class="kpis" id="kpis"></div>
     <div class="card">
@@ -140,6 +142,7 @@ async function handleFiles(fileList, opts){
     msg('Need Daily Creations, Availability, Rate Plan and Offer Details.','err'); return;
   }
   S.sales=[]; S.avail=[]; S.plans=[]; S.offers=[];
+  S.files=sales.concat(avail,[rp,od]);   // the workbook is built from the files themselves
   S.filters=defFilters(); S.cmp={type:'',val:''};
   S.rng={on:false,basis:'created',a:{from:'',to:''},b:{from:'',to:''},preset:''}; rngSync();
   ['f-country','f-master','f-city','f-prop','f-status','f-contract','cmp-type','cmp-val'].forEach(id=>{ const el=$('#'+id); if(el) el.value=''; });
@@ -1149,6 +1152,36 @@ async function restoreSaved(){
   }catch(e){ S.restoring=false; console.error(e); msg('Could not restore saved data ('+(e.message||e)+'). Please drop the folder again.','err'); }
 }
 restoreSaved();
+
+// ───────────────────────── Excel workbook (current filters, built in a background worker) ─────────────────────────
+let wbWorker=null;
+async function downloadWorkbook(){
+  const btn=$('#btn-workbook'), note=$('#wb-note'); if(!S.files || wbWorker) return;
+  const label=btn.textContent; btn.disabled=true; btn.textContent='Building workbook…';
+  note.classList.remove('hidden'); note.style.color='var(--muted)';
+  const t0=Date.now(); let step='Reading the files…';
+  const tick=()=>{ const s=Math.round((Date.now()-t0)/1000); note.textContent=step+' '+Math.floor(s/60)+':'+String(s%60).padStart(2,'0')+'. You can keep using the page; do not close or reload it.'; };
+  tick(); const timer=setInterval(tick,1000);
+  const end=(text,bad)=>{ clearInterval(timer); if(wbWorker) wbWorker.terminate(); wbWorker=null; btn.disabled=false; btn.textContent=label; note.textContent=text; note.style.color=bad?'var(--bad)':'var(--muted)'; };
+  try{
+    const opts=JSON.parse(JSON.stringify({filters:S.filters, cmp:S.cmp, rng:S.rng}));
+    const files=await Promise.all(S.files.map(async f=>({name:f.name, data:await f.arrayBuffer()})));
+    wbWorker=new Worker('./workbook/worker.js');
+    wbWorker.onerror=e=>end('Workbook failed: '+(e.message||'the background worker could not start'),true);
+    wbWorker.onmessage=e=>{
+      const m=e.data;
+      if(m.type==='progress'){ step=m.text; tick(); return; }
+      if(m.type==='error'){ end('Workbook failed: '+m.text,true); return; }
+      const a=document.createElement('a');
+      a.href=URL.createObjectURL(new Blob([m.bytes],{type:XLSX_MIME}));
+      a.download='Sales Performance '+localToday()+'.xlsx';
+      document.body.appendChild(a); a.click(); a.remove(); setTimeout(()=>URL.revokeObjectURL(a.href),60000);
+      end('Workbook downloaded ('+Math.round((Date.now()-t0)/1000)+' seconds).');
+    };
+    wbWorker.postMessage({files,opts}, files.map(f=>f.data));
+  }catch(e){ console.error(e); end('Workbook failed: '+(e.message||e),true); }
+}
+$('#btn-workbook').onclick=downloadWorkbook;
 
 // ───────────────────────── PPTX report (all tabs, current selection) ─────────────────────────
 function loadScript(src){ return new Promise((ok,ko)=>{ const s=document.createElement('script'); s.src=src; s.onload=ok; s.onerror=()=>ko(new Error('Could not load '+src)); document.head.appendChild(s); }); }
