@@ -217,12 +217,11 @@
     for (const r of data.sales) {
       if (r.canc || r.created < from) continue;
       let s = stats.get(r.prop);
-      if (!s) stats.set(r.prop, s = { rn: 0, value: 0, eurRn: 0, directRn: 0, dynRn90: 0, clients: new Map(), mkts: new Map(), last: '' });
+      if (!s) stats.set(r.prop, s = { rn: 0, value: 0, eurRn: 0, directRn: 0, dynRn90: 0, clients: new Map(), last: '' });
       s.rn += r.nights; s.value += r.eur; if (r.eur > 0) s.eurRn += r.nights;
       if (r.contract !== 'Dynamic') { s.directRn += r.nights; if (r.created > s.last) s.last = r.created; }
       else if (r.created >= addDays(max, -89)) s.dynRn90 += r.nights;
       if (!isInternal(r.client)) s.clients.set(r.client, (s.clients.get(r.client) || 0) + r.nights);
-      s.mkts.set(r.mkt, (s.mkts.get(r.mkt) || 0) + r.nights);
     }
     // latest end date of each hotel's live rates ('' = at least one is open-ended)
     const ends = new Map();
@@ -237,36 +236,38 @@
       const e = ends.get(p.prop);
       return e && e <= soon ? 'Rates end ' + e : '';
     };
-    const av = availability(data, { type: 'area' }, opts), open = new Map(av ? av.perProp.map(x => [x.prop, x.share]) : []);
-    // hotels that could take over: live, with rates going forward, selling, and not closed out
-    const pool = [...props.values()].filter(p => p.ratePlanLive && stats.has(p.prop) && !statusOf(p) && !(open.has(p.prop) && open.get(p.prop) < 0.3));
-    const byCity = group(pool, p => p.country + '|' + p.city), byMc = group(pool, p => p.country + '|' + p.mc);
-    const overlap = (a, b) => { const ta = sum([...a.values()], x => x), tb = sum([...b.values()], x => x); if (!ta || !tb) return 0; let o = 0; for (const [k, v] of a) o += Math.min(v / ta, (b.get(k) || 0) / tb); return o; };
-    const adr = s => s.eurRn ? s.value / s.eurRn : 0;
-    const fresh = prospects && prospects.length ? newHotels(data, { type: 'area' }, prospects).list.filter(x => !x.check) : [];
+    // substitutes come only from the uploaded prospect list, never from hotels already signed
+    const fresh = prospects && prospects.length ? newHotels(data, { type: 'area' }, prospects).list.filter(x => !x.check) : null;
+    const citiesOfMc = new Map();
+    for (const p of props.values()) if (p.mc) { let c = citiesOfMc.get(p.country + '|' + p.mc); if (!c) citiesOfMc.set(p.country + '|' + p.mc, c = new Set([plain(p.mc)])); c.add(plain(p.city)); }
     const out = [];
     for (const p of props.values()) {
       const s = stats.get(p.prop);
       if (!inScope(scope, p) || !s || s.directRn < opts.lostRn) continue;
       const status = statusOf(p);
       if (!status) continue;
-      let area = p.city, peers = byCity.get(p.country + '|' + p.city) || [], stars = p.rating;
-      const same = list => list.filter(x => x.prop !== p.prop && (!stars || x.rating === stars));
-      if (same(peers).length < 3 && p.mc) { area = p.mc; peers = byMc.get(p.country + '|' + p.mc) || []; }
-      const mine = adr(s);
-      const subs = same(peers).map(q => {
-        const t = stats.get(q.prop), price = mine && adr(t) ? Math.max(0, 1 - Math.abs(adr(t) - mine) / mine) : 0, cl = overlap(s.clients, t.clients);
-        return { prop: q.prop, adr: adr(t), clients: cl, rn: t.rn, open: open.has(q.prop) ? open.get(q.prop) : null, score: 0.5 * cl + 0.2 * overlap(s.mkts, t.mkts) + 0.3 * price };
-      }).sort((a, b) => b.score - a.score).slice(0, 3);
-      const signable = fresh.filter(x => plain(x.city) === plain(p.city)).slice(0, 3).map(x => x.name);
-      out.push({ prop: p.prop, city: p.city, chain: p.chain, owner: p.owner, stars, status, rn: s.rn, value: s.value, adr: mine, last: s.last, dynRn90: s.dynRn90,
+      const subs = fresh ? substitutes(p, fresh, citiesOfMc.get(p.country + '|' + p.mc)) : [];
+      const none = fresh ? 'No match on your list' : 'Upload a prospect list';
+      out.push({ prop: p.prop, city: p.city, chain: p.chain, owner: p.owner, stars: p.rating, status, rn: s.rn, value: s.value, adr: s.eurRn ? s.value / s.eurRn : 0, last: s.last, dynRn90: s.dynRn90,
         topClients: [...s.clients].sort((a, b) => b[1] - a[1]).slice(0, 3).map(x => x[0] + ' (' + x[1] + ' RN)').join(', '),
-        area, subs, sub1: subText(subs[0]), sub2: subText(subs[1]), sub3: subText(subs[2]), prospects: signable.join(', '),
-        todo: status.startsWith('Rates end') ? 'Renew before the rates end' : 'Try to sign again, or push a substitute to its clients' });
+        subs, sub1: subs[0] ? subText(subs[0]) : none, sub2: subText(subs[1]), sub3: subText(subs[2]),
+        todo: status.startsWith('Rates end') ? 'Renew before the rates end' : 'Try to sign again, or sign a substitute from your list' });
     }
     return out.sort((a, b) => b.value - a.value);
   }
-  const subText = x => x ? x.prop + ' (€' + Math.round(x.adr) + ' per night, ' + Math.round(x.clients * 100) + '% client match)' : '';
+  const starsOf = v => { const m = /[1-5]/.exec(clean(v)); return m ? +m[0] : null; };
+  // Same city first, then the rest of the master city. Same stars first; more than one star apart is left out.
+  function substitutes(p, fresh, mcCities) {
+    const mine = starsOf(p.rating), city = plain(p.city), country = plain(p.country);
+    return fresh.map(x => {
+      const c = plain(x.city), stars = starsOf(x.stars);
+      const near = c === city ? 0 : mcCities && mcCities.has(c) ? 1 : null;
+      const gap = mine == null || stars == null ? null : Math.abs(mine - stars);
+      if (near == null || (x.country && plain(x.country) !== country) || gap > 1) return null;
+      return { ...x, near, gap, order: (gap === 0 ? 0 : gap == null ? 1 : 2) * 2 + near };
+    }).filter(Boolean).sort((a, b) => a.order - b.order || a.name.localeCompare(b.name)).slice(0, 3);
+  }
+  const subText = x => x ? x.name + ' (' + [x.city, x.stars ? (starsOf(x.stars) ? starsOf(x.stars) + ' star' : x.stars) : 'stars not given', x.chain, x.contact].filter(Boolean).join(', ') + ')' : '';
 
   // Compares two periods by property or by client and keeps the ones that dropped.
   function drops(data, rows, key, opts, w) {
