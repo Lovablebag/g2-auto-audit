@@ -183,7 +183,7 @@
   const T = {
     lost: [['Property', r => r.prop], ['City', r => r.city], ['Stars', r => r.stars], ['Status', r => r.status], ['RN 12m', r => r.rn, 'int'], ['Value 12m', r => r.value, 'eur'], ['Last direct booking', r => r.last], ['Dynamic RN 90d', r => r.dynRn90, 'int'], ['Top clients to win over', r => r.topClients], ['Substitute 1', r => r.sub1], ['Substitute 2', r => r.sub2], ['Substitute 3', r => r.sub3], ['Contract owner', r => r.owner], ['Next step', r => r.todo]],
     declining: [['Property', r => r.name], ['Contract', r => r.contract], ['Status', r => r.status], ['RN before', r => r.prevRn, 'int'], ['RN now', r => r.curRn, 'int'], ['Change', r => r.change, 'pct'], ['Lost RN', r => r.lostRn, 'int'], ['Value before', r => r.prevValue, 'eur'], ['Value now', r => r.curValue, 'eur'], ['Lost value', r => r.lostValue, 'eur'], ['Clients that dropped', r => r.from]],
-    quiet: [['Property', r => r.prop], ['City', r => r.city], ['Room nights 12m', r => r.rn, 'int'], ['Value 12m', r => r.value, 'eur'], ['Last booking', r => r.last || 'never'], ['Days open', r => r.openShare, 'pct'], ['Live offers', r => r.offers, 'int'], ['Next step', r => r.todo]],
+    quiet: [['Property', r => r.prop], ['City', r => r.city], ['Room nights 12m', r => r.rn, 'int'], ['Next step', r => r.todo], ['Booked rate vs city', r => r.rateGap, 'diff'], ['Promotion', r => r.promotion], ['Top city clients with no bookings', r => r.missing], ['Days open', r => r.openShare, 'pct'], ['Last booking', r => r.last || 'never'], ['Value 12m', r => r.value, 'eur'], ['Contract owner', r => r.owner]],
     drop: first => [[first, r => r.name], ['RN before', r => r.prevRn, 'int'], ['RN now', r => r.curRn, 'int'], ['Change', r => r.change, 'pct'], ['Lost RN', r => r.lostRn, 'int'], ['Value before', r => r.prevValue, 'eur'], ['Value now', r => r.curValue, 'eur'], ['Lost value', r => r.lostValue, 'eur'], [first === 'Property' ? 'Clients that dropped' : 'Hotels that dropped', r => r.from]],
     offerKinds: mine => [['Offer kind', r => r.kind], ['Room nights', r => r.rn, 'int'], ['% of all room nights', r => r.share, 'pct'], ['% within hotels using it', r => r.within, 'pct'], ['Hotels', r => r.hotels, 'int'], ['Typical lead time (days)', r => r.lead, 'int'], ['Typical stay (nights)', r => r.stay, 'int'], ['Value', r => r.value, 'eur']].concat(mine ? [['Your room nights', r => r.mine, 'int']] : []),
     offerTop: [['Offer', r => r.name], ['Kind', r => r.kind], ['Room nights', r => r.rn, 'int'], ['% of all room nights', r => r.share, 'pct'], ['% within hotels using it', r => r.within, 'pct'], ['Hotels', r => r.hotels, 'int'], ['Typical lead time (days)', r => r.lead, 'int'], ['Typical stay (nights)', r => r.stay, 'int'], ['Value', r => r.value, 'eur']],
@@ -199,7 +199,7 @@
   function table(cols, rows, empty) {
     if (!rows.length) return '<p class="hint">' + (empty || 'Nothing to report with the current thresholds.') + '</p>';
     const shown = rows.slice(0, 200);
-    const cell = (r, [, f, t]) => { const v = f(r); if (v == null || (t && v === '')) return '<td class="n">–</td>'; return t ? '<td class="n">' + (t === 'eur' ? eur(v) : t === 'pct' ? pct(v) : int(v)) + '</td>' : '<td>' + esc(v) + '</td>'; };
+    const cell = (r, [, f, t]) => { const v = f(r); if (v == null || (t && v === '')) return '<td class="n">–</td>'; return t ? '<td class="n">' + (t === 'eur' ? eur(v) : t === 'pct' ? pct(v) : t === 'diff' ? (v > 0 ? '+' : '') + pct(v) : int(v)) + '</td>' : '<td>' + esc(v) + '</td>'; };
     return '<div class="scroll"><table><thead><tr>' + cols.map(c => '<th class="' + (c[2] ? 'n' : '') + '">' + c[0] + '</th>').join('') + '</tr></thead><tbody>' +
       shown.map(r => '<tr>' + cols.map(c => cell(r, c)).join('') + '</tr>').join('') + '</tbody></table></div>' + (rows.length > 200 ? '<p class="hint">First 200 of ' + int(rows.length) + '. The Excel file has all of them.</p>' : '');
   }
@@ -375,23 +375,7 @@
     P.busy = false; $('pStatus').textContent = 'Done.'; save(); drawPrice();
   };
 
-  /* ---------- Excel ---------- */
-  function addSheet(wb, name, blocks) {
-    const ws = wb.addWorksheet(name);
-    let row = 1; const widths = [];
-    for (const [title, cols, rows] of blocks) {
-      ws.getCell(row, 1).value = title; ws.getCell(row, 1).font = { bold: true, size: 13 }; row++;
-      cols.forEach((c, j) => { const x = ws.getCell(row, j + 1); x.value = c[0]; x.font = { bold: true, color: { argb: 'FFFFFFFF' } }; x.fill = { type: 'pattern', pattern: 'solid', fgColor: { argb: 'FF1F3A5F' } }; widths[j] = Math.max(widths[j] || 10, Math.min(42, c[0].length + 3)); });
-      row++;
-      for (const r of rows) {
-        cols.forEach((c, j) => { const x = ws.getCell(row, j + 1), v = c[1](r); x.value = v == null ? '' : v; if (c[2]) x.numFmt = c[2] === 'eur' ? '€#,##0' : c[2] === 'pct' ? '0.0%' : '#,##0'; else widths[j] = Math.max(widths[j], Math.min(42, String(x.value).length + 2)); });
-        row++;
-      }
-      row += 2;
-    }
-    widths.forEach((w, j) => ws.getColumn(j + 1).width = w);
-    return ws;
-  }
+  /* ---------- Excel (layout in action-plan-xlsx.js) ---------- */
   function priceSheet(wb) {
     const ws = wb.addWorksheet('Price check');
     ws.getCell('A1').value = 'Price check: ' + P.prop + (P.hotel ? ' (market hotel: ' + P.hotel.name + ')' : ''); ws.getCell('A1').font = { bold: true, size: 13 };
@@ -418,19 +402,8 @@
   $('pDl').onclick = () => { const wb = new ExcelJS.Workbook(); priceSheet(wb); save_(wb, 'Price check ' + P.prop); };
   $('dl').onclick = () => {
     if (!R) return;
-    const wb = new ExcelJS.Workbook(), i = R.inc;
-    addSheet(wb, 'Summary', [['Action plan: ' + scopeName(R.scope), [['Action', r => r.title], ['Result', r => r.big], ['Detail', r => r.small]], summary()]]);
-    const s = i.cancel && planNow();
-    if (s) addSheet(wb, 'Cancellations', [['Result', [['Measure', r => r[0]], ['Value', r => r[1]]], [['Rate today', pct(s.today, 1)], ['Achievable rate', pct(s.rate, 1)], ['Revenue given up', eur(s.lost)], ['Maximum stay', s.maxStay ? s.maxStay + ' nights' : 'no limit']]], ['Flexible rate to close', T.closures, closureRows(s)]]);
-    if (i.lost && R.lost) addSheet(wb, 'Lost hotels', [['Re-sign or replace', T.lost, R.lost]]);
-    if (i.sign && R.sign) addSheet(wb, 'New hotels', [['Prospects to sign', T.sign, R.sign.list]]);
-    if (i.sign && R.sign && R.towns.length) addSheet(wb, 'New towns', [['Towns where you have no hotel yet', T.towns, R.towns]]);
-    if (i.quiet) addSheet(wb, 'Quiet hotels', [['Quiet hotels', T.quiet, R.quiet]]);
-    if (i.declining) addSheet(wb, 'Declining hotels', [[periodNote(R.declining.w), T.declining, R.declining.list]]);
-    if (i.clients) addSheet(wb, 'Falling clients', [[periodNote(R.clients.w), T.drop('Client'), R.clients.list]]);
-    if (i.offers) addSheet(wb, 'Best offers', [['By kind of offer', T.offerKinds(R.scope.type === 'property'), R.offers.kinds], ['Top 30 offers by name', T.offerTop, R.offers.top]]);
-    if (i.avail && R.avail) addSheet(wb, 'Availability', [['Days open per property', T.perProp, R.avail.perProp], ['Properties open each day', T.daily, R.avail.daily], ['Live hotels not in the report', [['Property', r => r.prop], ['City', r => r.city]], R.avail.missing]]);
-    if (i.demand && R.demand && R.demand.selling) addSheet(wb, 'Demand', [['Gaps against ' + R.demand.area, T.missing, R.demand.missing], ['Rates booked by stay month', T.rates, R.demand.rates], ...R.demand.dims.map(d => [d.title, T.dim, d.rows])]);
+    const wb = new ExcelJS.Workbook();
+    APX.build(wb, { R, T, cancel: R.inc.cancel && planNow(), closureRows, summary: summary(), name: scopeName(R.scope), periodNote, today: todayIso() });
     if (R.scope.type === 'property') priceSheet(wb);
     save_(wb, 'Action plan ' + scopeName(R.scope));
   };
