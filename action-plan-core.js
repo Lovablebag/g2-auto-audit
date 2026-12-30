@@ -236,13 +236,66 @@
       return null;
     };
   }
+  // Where our hotels are, from their own entry in the hotel directory (matched by name within the town).
+  function positions(data, hotels) {
+    const towns = group(hotels.filter(h => h.lat && h.lng), h => plain(h.country) + '|' + townKey(h.city)), cache = new Map(), out = new Map();
+    for (const p of properties(data).values()) {
+      const key = plain(p.country) + '|' + townKey(p.city);
+      if (!p.city || !towns.has(key)) continue;
+      let list = cache.get(key); if (!list) cache.set(key, list = towns.get(key).map(h => ({ h, t: tokens(h.name, p.city) })));
+      const t = tokens(p.prop, p.city);
+      let best = null;
+      for (const x of list) { const j = likeness(t, x.t).j; if (j >= 0.8 && (!best || j > best.j)) best = { j, h: x.h }; }
+      if (best) out.set(p.prop, { lat: best.h.lat, lng: best.h.lng });
+    }
+    return out;
+  }
+  // Peers of a quiet hotel: same stars, nearest ring that has enough of them, same meal basis and stay months.
+  const RINGS = [2, 5], MIN_PEERS = 5, MIN_TOWN_PEERS = 3, MIN_PEER_RN = 5;
+  const byMeal = rows => {
+    const m = new Map();
+    for (const r of rows) { let x = m.get(r.meal); if (!x) m.set(r.meal, x = { e: 0, n: 0 }); x.e += r.eur; x.n += r.nights; }
+    return m;
+  };
+  function rateFinder(data, props, from, where) {
+    const sold = group(data.sales.filter(r => !r.canc && r.created >= from && r.eur > 0 && r.nights > 0), r => r.prop);
+    const pools = group([...sold.keys()].map(n => props.get(n)), p => p.country + '|' + (p.mc || p.city));
+    return p => {
+      const own = sold.get(p.prop) || [];
+      if (sum(own, r => r.nights) < MIN_RATE_RN) return { note: 'Too few bookings to compare' };
+      const months = new Set(own.map(r => r.ci.slice(0, 7))), mine = byMeal(own), here = where.get(p.prop);
+      const all = sum(own, r => r.nights), peers = [];
+      for (const q of pools.get(p.country + '|' + (p.mc || p.city)) || []) {
+        if (q.prop === p.prop || (p.rating && q.rating !== p.rating)) continue;
+        const theirs = byMeal(sold.get(q.prop).filter(r => months.has(r.ci.slice(0, 7))));
+        // rate against this peer, meal basis by meal basis, weighted by our hotel's own mix
+        let a = 0, b = 0, covered = 0, peerRn = 0;
+        for (const [meal, m] of mine) { const t = theirs.get(meal); if (!t) continue; a += m.e; b += m.n * (t.e / t.n); covered += m.n; peerRn += t.n; }
+        if (covered < all / 2 || peerRn < MIN_PEER_RN) continue;
+        const there = where.get(q.prop);
+        peers.push({ name: q.prop, ratio: a / b, d: here && there ? km(here, there) : null, sameTown: townKey(q.city) === townKey(p.city) });
+      }
+      let used = null, label = '';
+      for (const ring of RINGS) {
+        const near = peers.filter(x => x.d != null && x.d <= ring);
+        if (near.length >= MIN_PEERS) { used = near; label = 'within ' + ring + ' km'; break; }
+      }
+      if (!used) {
+        const town = peers.filter(x => x.sameTown);
+        if (town.length >= MIN_TOWN_PEERS) { used = town; label = 'in ' + p.city; }
+        else if (peers.length >= MIN_TOWN_PEERS && p.mc) { used = peers; label = 'in the ' + p.mc + ' area'; }
+      }
+      if (!used) return { note: 'Too few comparable hotels' };
+      const closest = used.filter(x => x.d != null).sort((x, y) => x.d - y.d).slice(0, 3).map(x => x.name + ' (' + x.d.toFixed(1) + ' km)').join(', ');
+      return { gap: median(used.map(x => x.ratio)) - 1, peers: used.length, label: (p.rating ? p.rating + ', ' : '') + label + (here ? '' : ' (hotel not located)'), closest };
+    };
+  }
   function quiet(data, scope, opts) {
     const { max } = span(data), from = addDays(max, -364);
     const props = properties(data), by = group(data.sales, 'prop'), offers = liveOffers(data, max);
     const av = availability(data, scope, opts), share = new Map(av ? av.perProp.map(x => [x.prop, x.share]) : []);
-    const areaOf = areaFinder(data, props, from);
+    const areaOf = areaFinder(data, props, from), rateOf = rateFinder(data, props, from, opts.positions || new Map());
     const planPromo = new Set(data.rateplans.filter(r => r.live && r.active !== false && r.offerType && !/opaque|mobile|non.?ref/i.test(r.offerType)).map(r => r.prop));
-    const adr = rows => { let e = 0, n = 0; for (const r of rows) if (r.eur > 0) { e += r.eur; n += r.nights; } return { n, v: n ? e / n : null }; };
     const out = [];
     for (const p of props.values()) {
       if (!inScope(scope, p) || !isLive(data, p)) continue;
@@ -251,15 +304,7 @@
       const rn = sum(net, r => r.nights);
       if (rn >= opts.quietRn) continue;
       const a = share.has(p.prop) ? share.get(p.prop) : null, area = areaOf(p);
-      // rate: against hotels of the same stars when at least 3 sold, otherwise all
-      let rateGap = null;
-      const mine = adr(net);
-      if (area && mine.n >= MIN_RATE_RN) {
-        const others = area.rows.filter(r => r.prop !== p.prop);
-        const same = others.filter(r => props.get(r.prop).rating === p.rating);
-        const base = adr(new Set(same.map(r => r.prop)).size >= 3 ? same : others);
-        if (base.v) rateGap = mine.v / base.v - 1;
-      }
+      const rate = rateOf(p), rateGap = rate.gap == null ? null : rate.gap;
       const promos = (offers.get(p.prop) || []).filter(o => isPromo(offerGroup(o.name || o.code, o.type)));
       const hasPromo = promos.length > 0 || planPromo.has(p.prop) || net.some(r => isPromo(r.group));
       const promoKnown = data.offers.length > 0;
@@ -269,12 +314,12 @@
       let todo;
       if (a != null && a < 0.5) todo = 'Open availability (open ' + Math.round(a * 100) + '% of days)';
       else if (!rows.length) todo = 'Never sold: check mapping, then rates';
-      else if (rateGap != null && rateGap >= RATE_GAP) todo = 'Review rates (' + Math.round(rateGap * 100) + '% above ' + area.name + ')';
+      else if (rateGap != null && rateGap >= RATE_GAP) todo = 'Review rates (' + Math.round(rateGap * 100) + '% above ' + rate.peers + ' peers)';
       else if (promoKnown && !hasPromo) todo = 'Load a promotion' + (area && area.kind ? ': ' + area.kind : '');
       else if (missing.length) todo = 'Push to ' + missing[0];
       else todo = 'No clear cause in our data';
       out.push({ prop: p.prop, city: p.city, chain: p.chain, owner: p.owner, rn, value: sum(net, r => r.eur), last: rows.reduce((m, r) => !r.canc && r.created > m ? r.created : m, ''), openShare: a,
-        rateGap, rateNote: rateGap == null ? 'Too few bookings to compare' : '', promotion, missing: missing.join(', '), todo });
+        rateGap, peers: rate.peers || null, peerGroup: rate.label || rate.note, closest: rate.closest || '', promotion, missing: missing.join(', '), todo });
     }
     return out.sort((a, b) => b.rn - a.rn || a.prop.localeCompare(b.prop));
   }
@@ -666,5 +711,5 @@
   }
   const diffPct = (ours, market) => ours > 0 && market > 0 ? (ours - market) / market : null;
 
-  root.AP = { codeFinder, townKey, managed, directoryCountries, newTowns, HOTEL_TYPES, lost, classifyOffers, chainMatch, fixDates, detectKind, offerGroup, saleRow, inScope, properties, liveBasis, isLive, span, windows, availability, quiet, declining, clients, offerReport, prospectColumns, newHotels, demand, cancelBookings, computePlan, pickAt, planRules, priceDates, diffPct, addDays, BUDGETS };
+  root.AP = { positions, codeFinder, townKey, managed, directoryCountries, newTowns, HOTEL_TYPES, lost, classifyOffers, chainMatch, fixDates, detectKind, offerGroup, saleRow, inScope, properties, liveBasis, isLive, span, windows, availability, quiet, declining, clients, offerReport, prospectColumns, newHotels, demand, cancelBookings, computePlan, pickAt, planRules, priceDates, diffPct, addDays, BUDGETS };
 })(typeof self !== 'undefined' ? self : globalThis);
