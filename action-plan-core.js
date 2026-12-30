@@ -240,34 +240,39 @@
     const fresh = prospects && prospects.length ? newHotels(data, { type: 'area' }, prospects).list.filter(x => !x.check) : null;
     const citiesOfMc = new Map();
     for (const p of props.values()) if (p.mc) { let c = citiesOfMc.get(p.country + '|' + p.mc); if (!c) citiesOfMc.set(p.country + '|' + p.mc, c = new Set([plain(p.mc)])); c.add(plain(p.city)); }
+    const listed = group((prospects || []).filter(x => x.lat), x => plain(x.city));
+    const located = p => {
+      const t = tokens(p.prop, p.city);
+      return (listed.get(plain(p.city)) || []).find(x => likeness(t, tokens(x.name, x.city)).j >= 0.8) || null;
+    };
     const out = [];
     for (const p of props.values()) {
       const s = stats.get(p.prop);
       if (!inScope(scope, p) || !s || s.directRn < opts.lostRn) continue;
       const status = statusOf(p);
       if (!status) continue;
-      const subs = fresh ? substitutes(p, fresh, citiesOfMc.get(p.country + '|' + p.mc)) : [];
-      const none = fresh ? 'No match on your list' : 'Upload a prospect list';
+      const subs = fresh ? substitutes(p, fresh, citiesOfMc.get(p.country + '|' + p.mc), located(p)) : [];
+      const none = fresh ? 'No matching prospect' : 'No prospect source';
       out.push({ prop: p.prop, city: p.city, chain: p.chain, owner: p.owner, stars: p.rating, status, rn: s.rn, value: s.value, adr: s.eurRn ? s.value / s.eurRn : 0, last: s.last, dynRn90: s.dynRn90,
         topClients: [...s.clients].sort((a, b) => b[1] - a[1]).slice(0, 3).map(x => x[0] + ' (' + x[1] + ' RN)').join(', '),
         subs, sub1: subs[0] ? subText(subs[0]) : none, sub2: subText(subs[1]), sub3: subText(subs[2]),
-        todo: status.startsWith('Rates end') ? 'Renew before the rates end' : 'Try to sign again, or sign a substitute from your list' });
+        todo: status.startsWith('Rates end') ? 'Renew before the rates end' : 'Try to sign again, or sign a suggested substitute' });
     }
     return out.sort((a, b) => b.value - a.value);
   }
   const starsOf = v => { const m = /[1-5]/.exec(clean(v)); return m ? +m[0] : null; };
-  // Same city first, then the rest of the master city. Same stars first; more than one star apart is left out.
-  function substitutes(p, fresh, mcCities) {
+  // Same stars first (one apart next, more is left out), same city before master city, then the nearest, then the most reviewed.
+  function substitutes(p, fresh, mcCities, here) {
     const mine = starsOf(p.rating), city = plain(p.city), country = plain(p.country);
     return fresh.map(x => {
       const c = plain(x.city), stars = starsOf(x.stars);
       const near = c === city ? 0 : mcCities && mcCities.has(c) ? 1 : null;
       const gap = mine == null || stars == null ? null : Math.abs(mine - stars);
       if (near == null || (x.country && plain(x.country) !== country) || gap > 1) return null;
-      return { ...x, near, gap, order: (gap === 0 ? 0 : gap == null ? 1 : 2) * 2 + near };
-    }).filter(Boolean).sort((a, b) => a.order - b.order || a.name.localeCompare(b.name)).slice(0, 3);
+      return { ...x, near, gap, km: here ? km(here, x) : null, order: (gap === 0 ? 0 : gap === 1 ? 1 : 2) * 2 + near };
+    }).filter(Boolean).sort((a, b) => a.order - b.order || (a.km == null ? 1e9 : a.km) - (b.km == null ? 1e9 : b.km) || (b.reviews || 0) - (a.reviews || 0) || a.name.localeCompare(b.name)).slice(0, 3);
   }
-  const subText = x => x ? x.name + ' (' + [x.city, x.stars ? (starsOf(x.stars) ? starsOf(x.stars) + ' star' : x.stars) : 'stars not given', x.chain, x.contact].filter(Boolean).join(', ') + ')' : '';
+  const subText = x => x ? x.name + ' (' + [x.city, x.stars ? (starsOf(x.stars) ? starsOf(x.stars) + ' star' : x.stars) : 'stars not given', x.km != null ? x.km.toFixed(1) + ' km' : '', x.chain, x.contact].filter(Boolean).join(', ') + ')' : '';
 
   // Compares two periods by property or by client and keeps the ones that dropped.
   function drops(data, rows, key, opts, w) {
@@ -383,6 +388,7 @@
     const cities = new Set(props.filter(p => inScope(scope, p)).map(p => plain(p.city)));
     const mine = props.map(p => ({ p, city: plain(p.city), t: tokens(p.prop, p.city) }));
     const { max } = span(data), from = addDays(max, -364);
+    const byCityName = group(mine, m => m.city);
     const demand = new Map();
     for (const r of data.sales) if (!r.canc && r.created >= from) demand.set(plain(r.city), (demand.get(plain(r.city)) || 0) + r.nights);
     const out = [], seen = new Set();
@@ -396,8 +402,7 @@
       const key = plain(x.name) + '|' + city; if (seen.has(key)) continue; seen.add(key);
       const t = tokens(x.name, x.city);
       let best = null;
-      for (const m of mine) {
-        if (city && m.city && m.city !== city) continue;
+      for (const m of city ? (byCityName.get(city) || []).concat(byCityName.get('') || []) : mine) {
         const l = likeness(t, m.t), score = l.j + (l.inside ? 0.01 : 0);
         if (l.j && (!best || score > best.score)) best = { ...l, score, prop: m.p.prop };
       }
@@ -405,9 +410,32 @@
       const check = best && (best.j >= 0.5 || best.inside);
       out.push({ ...x, status: check ? 'Check: may be ' + best.prop : 'New', check: !!check, cityRn: demand.get(city) || 0 });
     }
-    out.sort((a, b) => a.check - b.check || b.cityRn - a.cityRn || String(b.stars).localeCompare(String(a.stars)) || a.name.localeCompare(b.name));
+    out.sort((a, b) => a.check - b.check || b.cityRn - a.cityRn || String(b.stars || '').localeCompare(String(a.stars || '')) || (b.reviews || 0) - (a.reviews || 0) || a.name.localeCompare(b.name));
     return { list: out, have };
   }
+
+  // Cities to look up in the hotel directory: those of the lost hotels, then the scope's cities with most sales.
+  function directoryCities(data, scope, lostList, maxSign) {
+    const props = properties(data), { max } = span(data), from = addDays(max, -364), rn = new Map();
+    for (const r of data.sales) if (!r.canc && r.created >= from) rn.set(r.prop, (rn.get(r.prop) || 0) + r.nights);
+    const demand = new Map();
+    for (const p of props.values()) {
+      if (!p.city || !p.country || !inScope(scope, p)) continue;
+      const k = p.country + '|' + p.city;
+      demand.set(k, (demand.get(k) || 0) + (rn.get(p.prop) || 0));
+    }
+    const out = new Set();
+    for (const x of lostList || []) { const p = props.get(x.prop); if (p.city && p.country) out.add(p.country + '|' + p.city); }
+    const ranked = maxSign ? [...demand].sort((a, b) => b[1] - a[1]) : [];
+    for (const [k] of ranked.slice(0, maxSign)) out.add(k);
+    return { cities: [...out].map(k => ({ country: k.split('|')[0], city: k.split('|')[1] })), leftOut: maxSign ? Math.max(0, ranked.length - maxSign) : 0 };
+  }
+  const HOTEL_TYPES = new Set([204, 205, 206, 219]);      // hotels, motels, resorts, aparthotels
+  const km = (a, b) => {
+    if (![a.lat, a.lng, b.lat, b.lng].every(v => typeof v === 'number' && v !== 0)) return null;
+    const R = Math.PI / 180, x = Math.sin((b.lat - a.lat) * R / 2) ** 2 + Math.cos(a.lat * R) * Math.cos(b.lat * R) * Math.sin((b.lng - a.lng) * R / 2) ** 2;
+    return 12742 * Math.asin(Math.sqrt(x));
+  };
 
   /* ---------- demand: one property against its city or master city ---------- */
   const LOS = n => n <= 3 ? String(n) : n <= 7 ? '4-7' : n <= 14 ? '8-14' : '15+';
@@ -561,5 +589,5 @@
   }
   const diffPct = (ours, market) => ours > 0 && market > 0 ? (ours - market) / market : null;
 
-  root.AP = { lost, classifyOffers, chainMatch, fixDates, detectKind, offerGroup, saleRow, inScope, properties, liveBasis, isLive, span, windows, availability, quiet, declining, clients, offerGaps, prospectColumns, newHotels, demand, cancelBookings, computePlan, pickAt, planRules, priceDates, diffPct, addDays, BUDGETS };
+  root.AP = { directoryCities, HOTEL_TYPES, lost, classifyOffers, chainMatch, fixDates, detectKind, offerGroup, saleRow, inScope, properties, liveBasis, isLive, span, windows, availability, quiet, declining, clients, offerGaps, prospectColumns, newHotels, demand, cancelBookings, computePlan, pickAt, planRules, priceDates, diffPct, addDays, BUDGETS };
 })(typeof self !== 'undefined' ? self : globalThis);

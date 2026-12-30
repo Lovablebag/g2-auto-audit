@@ -94,18 +94,55 @@
     $('runErr').textContent = '';
     if (!scope) { $('runErr').textContent = 'Pick a property from the list, or a chain.'; return; }
     $('run').disabled = true; $('run').textContent = 'Working…';
-    setTimeout(() => {
-      try { build(scope); } catch (e) { console.error(e); $('runErr').textContent = 'The plan could not be built: ' + e.message; }
+    setTimeout(async () => {
+      try { await build(scope); } catch (e) { console.error(e); $('runErr').textContent = 'The plan could not be built: ' + e.message; }
       $('run').disabled = false; $('run').textContent = 'Build action plan';
     }, 30);
   };
-  function build(scope) {
+  /* ---------- prospect hotels from the directory (same source as Hotel Search) ---------- */
+  const MAX_SIGN_CITIES = 30;
+  const directory = new Map();      // country|city -> hotels, kept until the page is closed
+  async function prospectsFor(scope, opts, inc, note) {
+    const source = $('pSource').value, uploaded = source === 'directory' ? [] : PROSPECTS;
+    if (source === 'upload' || !(inc.sign || inc.lost) || (scope.type === 'property' && !inc.lost)) return PROSPECTS;
+    const lostList = inc.lost ? AP.lost(DATA, scope, opts, []) : null;
+    const { cities, leftOut } = AP.directoryCities(DATA, scope, lostList, inc.sign && scope.type !== 'property' ? MAX_SIGN_CITIES : 0);
+    const out = [], failed = [], empty = [];
+    let next = 0, done = 0;
+    const worker = async () => {
+      while (next < cities.length) {
+        const c = cities[next++], key = c.country + '|' + c.city;
+        try {
+          if (!directory.has(key)) {
+            const res = await fetch('/api/prospects', { method: 'POST', headers: { 'Content-Type': 'application/json' }, body: JSON.stringify({ countryCode: countryCode(c.country), cityName: c.city }) });
+            const json = await res.json().catch(() => ({}));
+            if (!res.ok) throw new Error(json.error || ('Request failed ' + res.status));
+            directory.set(key, json.hotels);
+          }
+          const hotels = directory.get(key);
+          if (!hotels.length) empty.push(c.city);
+          for (const h of hotels) if (h.name && (!$('pTypes').checked || !h.type || AP.HOTEL_TYPES.has(Number(h.type))))
+            out.push({ ...h, city: c.city, country: c.country, stars: h.stars ? String(h.stars) : '', chain: h.chain && !/not available|independent|no chain/i.test(h.chain) ? h.chain : '', contact: '' });
+        } catch (e) { failed.push(c.city + ' (' + e.message + ')'); }
+        $('run').textContent = 'Hotel directory ' + (++done) + ' of ' + cities.length + '…';
+      }
+    };
+    await Promise.all([worker(), worker(), worker(), worker()]);
+    if (leftOut) note.push('New hotels are searched in the ' + MAX_SIGN_CITIES + ' cities with most sales; ' + leftOut + ' smaller cities are not included.');
+    if (empty.length) note.push('No directory hotels found for: ' + empty.slice(0, 8).join(', ') + (empty.length > 8 ? ' and ' + (empty.length - 8) + ' more' : '') + '.');
+    if (failed.length) note.push('Directory lookup failed for ' + failed.length + ' of ' + cities.length + ' cities, e.g. ' + failed[0] + '.');
+    return uploaded.concat(out);
+  }
+
+  async function build(scope) {
     const opts = { today: todayIso(), quietRn: num('quietRn', 50), windowDays: num('windowDays', 90), dropPct: num('dropPct', 20), minPrevRn: num('minPrevRn', 20), minOfferBookings: num('minOfferBookings', 3), horizon: num('horizon', 90), lostRn: num('lostRn', 50) };
     const inc = Object.fromEntries(ACTIONS.map(([k]) => [k, wanted(k)]));
-    R = { scope, opts, inc, budget: 0.025 };
+    const note = [];
+    const prospects = await prospectsFor(scope, opts, inc, note);
+    R = { scope, opts, inc, budget: 0.025, note: note.join(' ') };
     if (inc.cancel) { R.cancelRows = AP.cancelBookings(DATA, scope); R.P = AP.computePlan(R.cancelRows, { stay: true, mkt: true, cell: true, cli: true }); }
-    if (inc.lost) R.lost = AP.lost(DATA, scope, opts, PROSPECTS);
-    if (inc.sign) R.sign = AP.newHotels(DATA, scope, PROSPECTS);
+    if (inc.lost) R.lost = AP.lost(DATA, scope, opts, prospects);
+    if (inc.sign) R.sign = AP.newHotels(DATA, scope, prospects);
     if (inc.quiet) R.quiet = AP.quiet(DATA, scope, opts);
     if (inc.declining) R.declining = AP.declining(DATA, scope, opts);
     if (inc.clients) R.clients = AP.clients(DATA, scope, opts);
@@ -125,7 +162,7 @@
     quiet: [['Property', r => r.prop], ['City', r => r.city], ['Room nights 12m', r => r.rn, 'int'], ['Value 12m', r => r.value, 'eur'], ['Last booking', r => r.last || 'never'], ['Days open', r => r.openShare, 'pct'], ['Live offers', r => r.offers, 'int'], ['Next step', r => r.todo]],
     drop: first => [[first, r => r.name], ['RN before', r => r.prevRn, 'int'], ['RN now', r => r.curRn, 'int'], ['Change', r => r.change, 'pct'], ['Value before', r => r.prevValue, 'eur'], ['Value now', r => r.curValue, 'eur'], ['Lost value', r => r.lostValue, 'eur'], [first === 'Property' ? 'Clients that dropped' : 'Hotels that dropped', r => r.from]],
     offers: [['Property', r => r.prop], ['City', r => r.city], ['Offer type to load', r => r.type], ['Comparable area', r => r.area], ['Hotels using it', r => r.peers, 'int'], ['Their bookings 90d', r => r.peerBookings, 'int'], ['Avg share of their bookings', r => r.peerShare, 'pct'], ['Example offer', r => r.example], ['Example hotel', r => r.exampleHotel], ['Own RN 12m', r => r.rn, 'int']],
-    sign: [['Hotel', r => r.name], ['City', r => r.city], ['Country', r => r.country], ['Chain', r => r.chain], ['Stars', r => r.stars], ['Contact', r => r.contact], ['Our RN in that city 12m', r => r.cityRn, 'int'], ['Status', r => r.status]],
+    sign: [['Hotel', r => r.name], ['City', r => r.city], ['Country', r => r.country], ['Chain', r => r.chain], ['Stars', r => r.stars], ['Address', r => r.address], ['Guest rating', r => r.rating], ['Reviews', r => r.reviews], ['Contact', r => r.contact], ['Our RN in that city 12m', r => r.cityRn, 'int'], ['Status', r => r.status]],
     perProp: [['Property', r => r.prop], ['City', r => r.city], ['Days open', r => r.openDays, 'int'], ['Days checked', r => r.days, 'int'], ['% of days open', r => r.share, 'pct']],
     daily: [['Date', r => r.date], ['Properties open', r => r.open, 'int'], ['Properties', r => r.total, 'int'], ['% open', r => r.share, 'pct']],
     missing: [['Dimension', r => r.dim], ['Segment', r => r.k], ['Share of comparison hotels', r => r.restShare, 'pct'], ['Your share', r => r.mineShare, 'pct'], ['Their room nights', r => r.rest, 'int'], ['Hotels selling it', r => r.hotels, 'int'], ['Their avg rate per night', r => r.restAdr, 'eur']],
@@ -150,7 +187,7 @@
     const i = R.inc;
     if (i.cancel) { const s = planNow(); s ? add('cancel', 'Reduce cancellations', pct(s.today, 1) + ' → ' + pct(s.rate, 1), eur(s.lost) + ' revenue given up') : add('cancel', 'Reduce cancellations', '–', 'no flexible bookings'); }
     if (i.lost) add('lost', 'Re-sign or replace lost hotels', R.lost ? int(R.lost.length) : '–', R.lost ? eur(sumOf(R.lost, 'value')) + ' booked in 12 months' : 'needs the Rate Plan report');
-    if (i.sign) add('sign', 'Sign new hotels', R.sign ? int(R.sign.list.filter(x => !x.check).length) : '–', R.sign ? R.sign.list.filter(x => x.check).length + ' more to check' : 'upload a prospect list');
+    if (i.sign) add('sign', 'Sign new hotels', R.sign ? int(R.sign.list.filter(x => !x.check).length) : '–', R.sign ? R.sign.list.filter(x => x.check).length + ' more to check' : 'no prospects to show');
     if (i.quiet) add('quiet', 'Wake up quiet hotels', int(R.quiet.length), 'under ' + R.opts.quietRn + ' room nights in 12 months');
     if (i.declining) add('declining', 'Win back declining hotels', int(R.declining.list.length), eur(sumOf(R.declining.list, 'lostValue')) + ' net drop');
     if (i.clients) add('clients', 'Recover falling clients', int(R.clients.list.length), eur(sumOf(R.clients.list, 'lostValue')) + ' net drop');
@@ -197,13 +234,13 @@
 
   function render() {
     const i = R.inc, parts = [];
-    parts.push('<section class="card"><h3>Action plan · ' + esc(scopeName(R.scope)) + '</h3><div class="kpi" id="summary"></div></section>');
+    parts.push('<section class="card"><h3>Action plan · ' + esc(scopeName(R.scope)) + '</h3><div class="kpi" id="summary"></div>' + (R.note ? '<p class="hint">' + esc(R.note) + '</p>' : '') + '</section>');
     if (i.cancel) parts.push(card('cancel', 'Reduce cancellations', 'Arrivals so far, internal G2 clients left out. Only the flexible rate can be closed.',
       '<div class="row" style="margin-bottom:12px"><div style="width:290px"><label for="budget">Max revenue loss acceptable (%)</label><input id="budget" type="number" min="0" max="10" step="0.1" value="' + R.budget * 100 + '"></div><input id="budgetR" type="range" min="0" max="10" step="0.1" value="' + R.budget * 100 + '" style="flex:1;min-width:200px"></div><div id="cancelBody"></div>'));
-    if (i.lost) parts.push(card('lost', 'Re-sign or replace lost hotels', 'Hotels with at least ' + R.opts.lostRn + ' room nights on a direct contract in 12 months that have no current rates, a held contract, or rates ending within 90 days. Substitutes come only from your prospect list: same city first, then the rest of the master city, same stars first and never more than one star apart. A renamed hotel can show up here too.',
+    if (i.lost) parts.push(card('lost', 'Re-sign or replace lost hotels', 'Hotels with at least ' + R.opts.lostRn + ' room nights on a direct contract in 12 months that have no current rates, a held contract, or rates ending within 90 days. Substitutes are only hotels you have not signed, from the source chosen in step 2: same stars first and never more than one star apart, then same city, nearest and most reviewed. A renamed hotel can show up here too.',
       R.lost ? table(T.lost, R.lost) : '<p class="hint">Upload the Rate Plan report to see this.</p>'));
     if (i.sign) parts.push(card('sign', 'Sign new hotels', R.sign ? R.sign.have + ' prospects are already in your data and are left out. Name matching is approximate: check the flagged ones.' : '',
-      R.sign ? table(T.sign, R.sign.list, 'No prospect from your list falls in this selection.') : '<p class="hint">Upload a prospect list in step 1 and press Read files again.</p>'));
+      R.sign ? table(T.sign, R.sign.list, 'No prospect from your list falls in this selection.') : '<p class="hint">No prospects. Choose the hotel directory in step 2, or upload a list in step 1.</p>'));
     if (i.quiet) parts.push(card('quiet', 'Wake up quiet hotels', 'Live hotels under ' + R.opts.quietRn + ' room nights booked in the 12 months to ' + AP.span(DATA).max + ', closest to the limit first.' + (AP.span(DATA).min > AP.addDays(AP.span(DATA).max, -364) ? ' Your files cover less than 12 months, so this list is longer than it should be.' : ''), table(T.quiet, R.quiet)));
     if (i.declining) parts.push(card('declining', 'Win back declining hotels', periodNote(R.declining.w) + ' All hotels with sales, including Dynamic ones. "No current rates" = a direct contract with no rates from today in the Rate Plan report: check that first. Quiet and lost hotels are not repeated here.', table(T.declining, R.declining.list)));
     if (i.clients) parts.push(card('clients', 'Recover falling clients', periodNote(R.clients.w) + ' Internal G2 clients left out.', table(T.drop('Client'), R.clients.list)));

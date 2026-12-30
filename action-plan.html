@@ -55,7 +55,7 @@ svg text{fill:var(--mute);font-size:11px}
       <div><label for="files">Reports</label><input id="files" type="file" accept=".csv,.xlsx,.xls" multiple>
         <p class="hint">Daily Creations (required), Availability, Offer Details, Rate Plan. Select them all together.</p></div>
       <div><label for="prospects">Prospect hotels (optional)</label><input id="prospects" type="file" accept=".csv,.xlsx,.xls" multiple>
-        <p class="hint">A list with a hotel name column, plus city, country, chain, stars and contact if you have them.</p></div>
+        <p class="hint">Not needed with the hotel directory. A list with a hotel name column, plus city, country, chain, stars and contact if you have them.</p></div>
     </div>
     <div class="row"><button class="btn pri" id="load" disabled>Read files</button><span class="hint">Processing happens in this browser.</span></div>
     <progress id="prog" value="0" max="100" hidden></progress>
@@ -72,6 +72,10 @@ svg text{fill:var(--mute);font-size:11px}
       <div class="sArea"><label for="sCity">City</label><select id="sCity"></select></div>
       <div class="sProp" hidden><label for="sProp">Property (type to search)</label><input id="sProp" list="propList"><datalist id="propList"></datalist></div>
       <div class="sChain" hidden><label for="sChain">Chain</label><select id="sChain"></select></div>
+    </div>
+    <div class="row" style="margin-top:14px">
+      <div style="width:300px"><label for="pSource">Prospect hotels from</label><select id="pSource"><option value="directory">Hotel directory (automatic)</option><option value="upload">My uploaded list</option><option value="both">Both</option></select></div>
+      <label class="check"><input type="checkbox" id="pTypes" checked> Directory: hotels, resorts, motels and aparthotels only</label>
     </div>
     <h4>Actions to include</h4>
     <div class="row" id="include"></div>
