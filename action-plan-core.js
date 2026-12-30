@@ -240,18 +240,15 @@
     const fresh = prospects && prospects.length ? newHotels(data, { type: 'area' }, prospects).list.filter(x => !x.check) : null;
     const citiesOfMc = new Map();
     for (const p of props.values()) if (p.mc) { let c = citiesOfMc.get(p.country + '|' + p.mc); if (!c) citiesOfMc.set(p.country + '|' + p.mc, c = new Set([plain(p.mc)])); c.add(plain(p.city)); }
-    const listed = group((prospects || []).filter(x => x.lat), x => plain(x.city));
-    const located = p => {
-      const t = tokens(p.prop, p.city);
-      return (listed.get(plain(p.city)) || []).find(x => likeness(t, tokens(x.name, x.city)).j >= 0.8) || null;
-    };
+    const located = locator(prospects || []);
+    const byCountry = group(fresh || [], x => plain(x.country));
     const out = [];
     for (const p of props.values()) {
       const s = stats.get(p.prop);
       if (!inScope(scope, p) || !s || s.directRn < opts.lostRn) continue;
       const status = statusOf(p);
       if (!status) continue;
-      const subs = fresh ? substitutes(p, fresh, citiesOfMc.get(p.country + '|' + p.mc), located(p)) : [];
+      const subs = fresh ? substitutes(p, (byCountry.get(plain(p.country)) || []).concat(plain(p.country) ? byCountry.get('') || [] : []), citiesOfMc.get(p.country + '|' + p.mc), located(p)) : [];
       const none = fresh ? 'No matching prospect' : 'No prospect source';
       out.push({ prop: p.prop, city: p.city, chain: p.chain, owner: p.owner, stars: p.rating, status, rn: s.rn, value: s.value, adr: s.eurRn ? s.value / s.eurRn : 0, last: s.last, dynRn90: s.dynRn90,
         topClients: [...s.clients].sort((a, b) => b[1] - a[1]).slice(0, 3).map(x => x[0] + ' (' + x[1] + ' RN)').join(', '),
@@ -265,11 +262,11 @@
   function substitutes(p, fresh, mcCities, here) {
     const mine = starsOf(p.rating), city = plain(p.city), country = plain(p.country);
     return fresh.map(x => {
-      const c = plain(x.city), stars = starsOf(x.stars);
-      const near = c === city ? 0 : mcCities && mcCities.has(c) ? 1 : null;
+      const c = plain(x.city), stars = starsOf(x.stars), d = here ? km(here, x) : null;
+      const near = c === city ? 0 : (mcCities && mcCities.has(c)) || (d != null && d <= NEAR_KM) ? 1 : null;
       const gap = mine == null || stars == null ? null : Math.abs(mine - stars);
       if (near == null || (x.country && plain(x.country) !== country) || gap > 1) return null;
-      return { ...x, near, gap, km: here ? km(here, x) : null, order: (gap === 0 ? 0 : gap === 1 ? 1 : 2) * 2 + near };
+      return { ...x, near, gap, km: d, order: (gap === 0 ? 0 : gap === 1 ? 1 : 2) * 2 + near };
     }).filter(Boolean).sort((a, b) => a.order - b.order || (a.km == null ? 1e9 : a.km) - (b.km == null ? 1e9 : b.km) || (b.reviews || 0) - (a.reviews || 0) || a.name.localeCompare(b.name)).slice(0, 3);
   }
   const subText = x => x ? x.name + ' (' + [x.city, x.stars ? (starsOf(x.stars) ? starsOf(x.stars) + ' star' : x.stars) : 'stars not given', x.km != null ? x.km.toFixed(1) + ' km' : '', x.chain, x.contact].filter(Boolean).join(', ') + ')' : '';
@@ -391,13 +388,17 @@
     const byCityName = group(mine, m => m.city);
     const demand = new Map();
     for (const r of data.sales) if (!r.canc && r.created >= from) demand.set(plain(r.city), (demand.get(plain(r.city)) || 0) + r.nights);
+    const count = new Map();
+    for (const m of mine) count.set(m.city, (count.get(m.city) || 0) + 1);
+    const around = scope.mc ? props.filter(p => inScope(scope, p)).map(locator(prospects)).filter(Boolean) : [];
+    const nearby = x => around.some(h => { const d = km(h, x); return d != null && d <= NEAR_KM; });
     const out = [], seen = new Set();
     let have = 0;
     for (const x of prospects) {
       const city = plain(x.city), country = plain(x.country);
       if (scope.type === 'chain') { const c = plain(scope.value); if (!plain(x.chain).includes(c) && !plain(x.name).includes(c)) continue; }
       else if (scope.city) { if (city !== plain(scope.city)) continue; }
-      else if (scope.mc) { if (!cities.has(city) && city !== plain(scope.mc)) continue; }
+      else if (scope.mc) { if (!cities.has(city) && city !== plain(scope.mc) && !nearby(x)) continue; }
       else if (scope.country) { if (country ? country !== plain(scope.country) : !cities.has(city)) continue; }
       const key = plain(x.name) + '|' + city; if (seen.has(key)) continue; seen.add(key);
       const t = tokens(x.name, x.city);
@@ -408,28 +409,36 @@
       }
       if (best && best.j >= 0.8) { have++; continue; }
       const check = best && (best.j >= 0.5 || best.inside);
-      out.push({ ...x, status: check ? 'Check: may be ' + best.prop : 'New', check: !!check, cityRn: demand.get(city) || 0 });
+      out.push({ ...x, status: check ? 'Check: may be ' + best.prop : 'New', check: !!check, cityRn: demand.get(city) || 0, ourHotels: count.get(city) || 0 });
     }
     out.sort((a, b) => a.check - b.check || b.cityRn - a.cityRn || String(b.stars || '').localeCompare(String(a.stars || '')) || (b.reviews || 0) - (a.reviews || 0) || a.name.localeCompare(b.name));
     return { list: out, have };
   }
 
-  // Cities to look up in the hotel directory: those of the lost hotels, then the scope's cities with most sales.
-  function directoryCities(data, scope, lostList, maxSign) {
-    const props = properties(data), { max } = span(data), from = addDays(max, -364), rn = new Map();
-    for (const r of data.sales) if (!r.canc && r.created >= from) rn.set(r.prop, (rn.get(r.prop) || 0) + r.nights);
-    const demand = new Map();
-    for (const p of props.values()) {
-      if (!p.city || !p.country || !inScope(scope, p)) continue;
-      const k = p.country + '|' + p.city;
-      demand.set(k, (demand.get(k) || 0) + (rn.get(p.prop) || 0));
-    }
-    const out = new Set();
-    for (const x of lostList || []) { const p = props.get(x.prop); if (p.city && p.country) out.add(p.country + '|' + p.city); }
-    const ranked = maxSign ? [...demand].sort((a, b) => b[1] - a[1]) : [];
-    for (const [k] of ranked.slice(0, maxSign)) out.add(k);
-    return { cities: [...out].map(k => ({ country: k.split('|')[0], city: k.split('|')[1] })), leftOut: maxSign ? Math.max(0, ranked.length - maxSign) : 0 };
+  // Countries to load from the hotel directory: those of the selection and of its lost hotels.
+  function directoryCountries(data, scope, lostList) {
+    const props = properties(data), out = new Set();
+    for (const p of props.values()) if (p.country && inScope(scope, p)) out.add(p.country);
+    for (const x of lostList || []) { const p = props.get(x.prop); if (p.country) out.add(p.country); }
+    return [...out].sort();
   }
+  // Coordinates of our hotels, taken from their own entry in the directory (matched by name within the city).
+  function locator(prospects) {
+    const listed = group(prospects.filter(x => x.lat), x => plain(x.city));
+    return p => {
+      const t = tokens(p.prop, p.city);
+      return (listed.get(plain(p.city)) || []).find(x => likeness(t, tokens(x.name, x.city)).j >= 0.8) || null;
+    };
+  }
+  // Towns in the prospect list where we have no hotel at all.
+  function newTowns(list) {
+    const towns = group(list.filter(x => !x.check && !x.ourHotels && x.city), x => plain(x.country) + '|' + plain(x.city));
+    return [...towns.values()].map(l => {
+      const best = l.reduce((a, b) => (b.reviews || 0) > (a.reviews || 0) || ((b.reviews || 0) === (a.reviews || 0) && (starsOf(b.stars) || 0) > (starsOf(a.stars) || 0)) ? b : a);
+      return { city: l[0].city, country: l[0].country, hotels: l.length, upper: l.filter(x => starsOf(x.stars) >= 4).length, best: best.name };
+    }).sort((a, b) => b.hotels - a.hotels || a.city.localeCompare(b.city));
+  }
+  const NEAR_KM = 15;
   const HOTEL_TYPES = new Set([204, 205, 206, 219]);      // hotels, motels, resorts, aparthotels
   const km = (a, b) => {
     if (![a.lat, a.lng, b.lat, b.lng].every(v => typeof v === 'number' && v !== 0)) return null;
@@ -589,5 +598,5 @@
   }
   const diffPct = (ours, market) => ours > 0 && market > 0 ? (ours - market) / market : null;
 
-  root.AP = { directoryCities, HOTEL_TYPES, lost, classifyOffers, chainMatch, fixDates, detectKind, offerGroup, saleRow, inScope, properties, liveBasis, isLive, span, windows, availability, quiet, declining, clients, offerGaps, prospectColumns, newHotels, demand, cancelBookings, computePlan, pickAt, planRules, priceDates, diffPct, addDays, BUDGETS };
+  root.AP = { directoryCountries, newTowns, HOTEL_TYPES, lost, classifyOffers, chainMatch, fixDates, detectKind, offerGroup, saleRow, inScope, properties, liveBasis, isLive, span, windows, availability, quiet, declining, clients, offerGaps, prospectColumns, newHotels, demand, cancelBookings, computePlan, pickAt, planRules, priceDates, diffPct, addDays, BUDGETS };
 })(typeof self !== 'undefined' ? self : globalThis);
