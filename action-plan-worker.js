@@ -3,12 +3,15 @@ importScripts('https://cdnjs.cloudflare.com/ajax/libs/PapaParse/5.4.1/papaparse.
   'https://cdnjs.cloudflare.com/ajax/libs/xlsx/0.18.5/xlsx.full.min.js', './action-plan-core.js');
 
 const c = v => String(v == null ? '' : v).trim();
-const HEAD_KEYS = ['Booking ID', 'Available', 'RP Code', 'Offer Code', 'Property', 'Hotel', 'Hotel Name', 'Property Name', 'Name'];
+// Rate Plan and Offer Details start with a preamble (it even has a "Property" line), so their own key is looked for first.
+const STRONG_KEYS = ['Booking ID', 'Available', 'RP Code', 'Offer Code'];
+const HEAD_KEYS = ['Property', 'Hotel', 'Hotel Name', 'Property Name', 'Name'];
 
 function sheetRows(buf) {
   const wb = XLSX.read(buf, { type: 'array', cellDates: true });
   const grid = XLSX.utils.sheet_to_json(wb.Sheets[wb.SheetNames[0]], { header: 1, raw: true, defval: '' });
-  let hi = grid.findIndex(r => r.some(x => HEAD_KEYS.includes(c(x))));
+  let hi = grid.findIndex(r => r.some(x => STRONG_KEYS.includes(c(x))));
+  if (hi < 0) hi = grid.findIndex(r => r.filter(x => c(x)).length > 1 && r.some(x => HEAD_KEYS.includes(c(x))));
   if (hi < 0) hi = 0;
   const head = (grid[hi] || []).map(c);
   return { head, rows: grid.slice(hi + 1).filter(r => r.some(x => x !== '')).map(r => Object.fromEntries(head.map((h, i) => [h, r[i]]))) };
@@ -41,13 +44,13 @@ self.onmessage = async e => {
             const open = Number(r['Available']) > 0 && !/^y/i.test(c(r['Full Closure']));
             const key = prop + '\u0001' + date, cur = avail.get(key);
             if (cur) cur.open = cur.open || open;
-            else avail.set(key, { prop, date, open, country: c(r['Country']), mc: c(r['Master City']), city: c(r['City']), chain: c(r['Chain']), owner: c(r['Contract Owner']) });
+            else avail.set(key, { prop, date, open, country: c(r['Country']), mc: c(r['Master City']), city: c(r['City']), chain: c(r['Chain']), owner: c(r['Contract Owner']), rating: c(r['Rating']), contract: c(r['Contract Type']) });
           }
         } else if (kind === 'rateplans') {
-          for (const r of rows) data.rateplans.push({ prop: c(r['Property']), country: c(r['Country']), city: c(r['City']), chain: c(r['Chain']), owner: c(r['Contract Owner']), live: c(r['Contract Status']).toLowerCase() === 'live' });
+          for (const r of rows) data.rateplans.push({ prop: c(r['Property']), country: c(r['Country']), city: c(r['City']), chain: c(r['Chain']), owner: c(r['Contract Owner']), live: c(r['Contract Status']).toLowerCase() === 'live', status: c(r['Contract Status']), contract: c(r['Type']), offerType: c(r['Offer Type']), opaque: /^y/i.test(c(r['Opaque'])), active: !c(r['RP Status']) || c(r['RP Status']).toLowerCase() === 'active' });
         } else if (kind === 'offers') {
           AP.fixDates(rows, ['Book To', 'Travel To']);
-          for (const r of rows) data.offers.push({ prop: c(r['Property']), country: c(r['Country']), city: c(r['City']), owner: c(r['Contract Owner']), code: c(r['Offer Code']), name: c(r['Offer Name']), type: c(r['Offer Type']), bookTo: c(r['Book To']), travelTo: c(r['Travel To']) });
+          for (const r of rows) data.offers.push({ prop: c(r['Property']), country: c(r['Country']), city: c(r['City']), owner: c(r['Contract Owner']), code: c(r['Offer Code']), name: c(r['Offer Name']), type: c(r['Offer Type']), bookTo: c(r['Book To']), travelTo: c(r['Travel To']), live: ['Offer Status', 'Contract Status'].every(k => !c(r[k]) || c(r[k]).toLowerCase() === 'live') });
         }
       };
       if (isCsv) await csvRows(file, take);
@@ -55,6 +58,7 @@ self.onmessage = async e => {
       if (!kind) notes.push(file.name + ': not recognised, skipped.');
     }
     data.avail = [...avail.values()];
+    AP.classifyOffers(data);
     for (const file of prospectFiles) {
       self.postMessage({ type: 'progress', text: 'Reading ' + file.name, pct: Math.round(done++ / (files.length + prospectFiles.length) * 100) });
       let rows = [], head = [];
