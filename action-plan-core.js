@@ -1,0 +1,455 @@
+/* Action Plan engine. Pure functions (no DOM), so the same code runs in the page and in tests. */
+(function (root) {
+  const DAY = 86400000;
+  const ms = s => Date.parse(s + 'T00:00:00Z');
+  const iso = t => new Date(t).toISOString().slice(0, 10);
+  const addDays = (s, n) => iso(ms(s) + n * DAY);
+  const clean = v => String(v == null ? '' : v).trim();
+
+  /* ---------- reading rows ---------- */
+  // dd/mm/yyyy (or mm/dd when the file shows it) becomes ISO, same rule as the rest of the app.
+  function fixDates(rows, cols) {
+    const re = /^(\d{1,2})[\/.-](\d{1,2})[\/.-](\d{4})/;
+    for (const c of cols) {
+      let first12 = false, second12 = false;
+      for (const r of rows) { const m = re.exec(clean(r[c])); if (m) { if (+m[1] > 12) first12 = true; if (+m[2] > 12) second12 = true; } }
+      const mdy = second12 && !first12;
+      for (const r of rows) {
+        const v = r[c];
+        if (v instanceof Date) { r[c] = iso(v.getTime() + 12 * 3600000); continue; }
+        const m = re.exec(clean(v));
+        if (m) r[c] = m[3] + '-' + String(mdy ? m[1] : m[2]).padStart(2, '0') + '-' + String(mdy ? m[2] : m[1]).padStart(2, '0');
+        else r[c] = clean(v).slice(0, 10);
+      }
+    }
+    return rows;
+  }
+
+  function detectKind(name, headers) {
+    const h = new Set(headers.map(clean)), n = name.toLowerCase();
+    if (h.has('Booking ID') && h.has('Property')) return 'sales';
+    if (h.has('Date') && h.has('Available') && h.has('Property')) return 'avail';
+    if (h.has('RP Code')) return 'rateplans';
+    if (h.has('Offer Code')) return 'offers';
+    if (/daily.creations/.test(n)) return 'sales';
+    return null;
+  }
+
+  function offerGroup(offer, type) {
+    if (!offer) return 'No offer';
+    if (type) return type;
+    const x = offer.toLowerCase();
+    const keys = [['flash', 'Flash Sale'], ['black friday', 'Flash Sale'], ['sale', 'Flash Sale'], ['early', 'Early Booking'], ['eb', 'Early Booking'],
+      ['last minute', 'Last Minute'], ['lm', 'Last Minute'], ['long stay', 'Long Stay'], ['night', 'Long Stay'], ['ls', 'Long Stay'],
+      ['mobile', 'Mobile / Opaque'], ['opaque', 'Mobile / Opaque'], ['op', 'Mobile / Opaque'], ['non-ref', 'Non-ref offer']];
+    for (const [k, v] of keys) if (k.length <= 3 ? new RegExp('^' + k + '\\d*\\b').test(x) : x.includes(k)) return v;
+    return 'Other promo';
+  }
+
+  /* One compact object per room line. Returns null for unusable rows. */
+  function saleRow(r) {
+    const prop = clean(r['Property']), created = clean(r['Created (UTC)']).slice(0, 10), status = clean(r['Status']);
+    if (!prop || !/^\d{4}-\d{2}-\d{2}$/.test(created) || status === 'Error') return null;
+    const cost = Number(r['Cost']) || 0, curr = (clean(r['Curr']) || 'EUR').toUpperCase();
+    const lead = clean(r['Lead Time']);
+    return {
+      id: clean(r['Booking ID']), created, ci: clean(r['Check-In']).slice(0, 10), nights: Number(r['Nights']) || 0,
+      country: clean(r['Country']), mc: clean(r['Master City']), city: clean(r['City']), prop, chain: clean(r['Chain']),
+      owner: clean(r['Contract Owner']), client: clean(r['Client Name']) || 'Unknown', mkt: clean(r['Source Market']) || 'Unknown',
+      meal: clean(r['Meal Basis']) || 'Unknown', offer: clean(r['Offer']), group: offerGroup(clean(r['Offer']), clean(r['Offer Type'])),
+      channel: clean(r['Channel']) || 'Unknown', dist: clean(r['Distribution Type']) || 'Unknown', pax: clean(r['Passengers']) || 'Unknown',
+      lead: lead === '' || isNaN(Number(lead)) ? null : Number(lead), nr: /^y/i.test(clean(r['Non-Refundable'])),
+      canc: status === 'Cancelled', eur: curr === 'EUR' && cost < 50000 ? cost : 0, rawCost: cost, curr
+    };
+  }
+
+  /* ---------- scope ---------- */
+  // scope = {type:'area', country, mc, city} | {type:'property', value} | {type:'chain', value}
+  function inScope(scope, p) {
+    if (scope.type === 'property') return p.prop === scope.value;
+    if (scope.type === 'chain') return p.chain === scope.value;
+    return (!scope.country || p.country === scope.country) && (!scope.mc || p.mc === scope.mc) && (!scope.city || p.city === scope.city);
+  }
+
+  /* One record per property, merged from every file. */
+  function properties(data) {
+    const map = new Map();
+    const add = (r) => {
+      if (!r.prop) return null;
+      let p = map.get(r.prop);
+      if (!p) map.set(r.prop, p = { prop: r.prop, country: '', mc: '', city: '', chain: '', owner: '', inSales: false, inAvail: false, ratePlanLive: false });
+      for (const k of ['country', 'mc', 'city', 'chain', 'owner']) if (!p[k] && r[k]) p[k] = r[k];
+      return p;
+    };
+    for (const r of data.sales) { const p = add(r); if (p) p.inSales = true; }
+    for (const r of data.avail) { const p = add(r); if (p) p.inAvail = true; }
+    for (const r of data.rateplans) { const p = add(r); if (p && r.live) p.ratePlanLive = true; }
+    for (const r of data.offers) add(r);
+    return map;
+  }
+  function liveBasis(data) { return data.rateplans.length ? 'Rate Plan report (status Live)' : data.avail.length ? 'Availability report' : 'Sales files only'; }
+  function isLive(data, p) { return data.rateplans.length ? p.ratePlanLive : data.avail.length ? p.inAvail : p.inSales; }
+
+  /* ---------- helpers ---------- */
+  function span(data) {
+    let min = '9999', max = '0000';
+    for (const r of data.sales) { if (r.created < min) min = r.created; if (r.created > max) max = r.created; }
+    return { min, max };
+  }
+  // Recent window against the same days last year; previous window when the files do not reach back that far.
+  function windows(data, days) {
+    const { min, max } = span(data);
+    const cur = [addDays(max, -(days - 1)), max];
+    let prev = [addDays(cur[0], -364), addDays(cur[1], -364)], label = 'same days last year';
+    if (min > prev[0]) {
+      prev = [addDays(cur[0], -days), addDays(cur[0], -1)]; label = 'previous ' + days + ' days';
+      if (min > prev[0]) label += ' (the files do not cover all of it)';
+    }
+    return { cur, prev, label };
+  }
+  const within = (d, w) => d >= w[0] && d <= w[1];
+  const sum = (a, f) => a.reduce((s, x) => s + f(x), 0);
+  function group(rows, key) { const m = new Map(); for (const r of rows) { const k = typeof key === 'function' ? key(r) : r[key]; let a = m.get(k); if (!a) m.set(k, a = []); a.push(r); } return m; }
+  const isInternal = c => /G2/i.test(c);
+
+  /* ---------- availability (room counts ignored: a date is open or not) ---------- */
+  function availability(data, scope, opts) {
+    if (!data.avail.length) return null;
+    let first = '9999', last = '0000';
+    for (const r of data.avail) { if (r.date < first) first = r.date; if (r.date > last) last = r.date; }
+    const start = opts.today > first ? opts.today : first;
+    const end = [addDays(start, opts.horizon - 1), last].sort()[0];
+    const days = Math.max(0, Math.round((ms(end) - ms(start)) / DAY) + 1);
+    const props = properties(data);
+    const open = new Map();      // property -> Set of open dates
+    for (const r of data.avail) {
+      const p = props.get(r.prop);
+      if (!p || !inScope(scope, p) || !isLive(data, p)) continue;
+      let s = open.get(r.prop); if (!s) open.set(r.prop, s = new Set());
+      if (r.open && r.date >= start && r.date <= end) s.add(r.date);
+    }
+    const daily = [];
+    for (let i = 0; i < days; i++) {
+      const d = addDays(start, i);
+      let n = 0; for (const s of open.values()) if (s.has(d)) n++;
+      daily.push({ date: d, open: n, total: open.size, share: open.size ? n / open.size : 0 });
+    }
+    const perProp = [...open].map(([prop, s]) => ({ prop, city: props.get(prop).city, openDays: s.size, days, share: days ? s.size / days : 0 }))
+      .sort((a, b) => a.share - b.share || a.prop.localeCompare(b.prop));
+    const missing = [...props.values()].filter(p => inScope(scope, p) && isLive(data, p) && !p.inAvail).map(p => ({ prop: p.prop, city: p.city }));
+    return { start, end, days, asked: opts.horizon, daily, perProp, missing, avg: perProp.length && days ? sum(perProp, x => x.share) / perProp.length : 0 };
+  }
+
+  /* ---------- quiet and declining hotels ---------- */
+  function liveOffers(data, asOf) {
+    const m = new Map();
+    for (const o of data.offers) {
+      if ((o.bookTo && o.bookTo < asOf) || (o.travelTo && o.travelTo < asOf)) continue;
+      let a = m.get(o.prop); if (!a) m.set(o.prop, a = []); a.push(o);
+    }
+    return m;
+  }
+
+  function quiet(data, scope, opts) {
+    const { max } = span(data), from = addDays(max, -364);
+    const props = properties(data), by = group(data.sales, 'prop'), offers = liveOffers(data, max);
+    const av = availability(data, scope, opts), share = new Map(av ? av.perProp.map(x => [x.prop, x.share]) : []);
+    const out = [];
+    for (const p of props.values()) {
+      if (!inScope(scope, p) || !isLive(data, p)) continue;
+      const rows = by.get(p.prop) || [];
+      const net = rows.filter(r => !r.canc && r.created >= from);
+      const rn = sum(net, r => r.nights);
+      if (rn >= opts.quietRn) continue;
+      const a = share.has(p.prop) ? share.get(p.prop) : null;
+      const n = data.offers.length ? (offers.get(p.prop) || []).length : null;
+      let todo = 'Check rates against the market and visibility with top clients';
+      if (a != null && a < 0.5) todo = 'Open availability first';
+      else if (n === 0) todo = 'Load an offer';
+      else if (!rows.length) todo = 'Never sold: check mapping, then rates';
+      out.push({ prop: p.prop, city: p.city, chain: p.chain, owner: p.owner, rn, value: sum(net, r => r.eur), last: rows.reduce((m, r) => !r.canc && r.created > m ? r.created : m, ''), openShare: a, offers: n, todo });
+    }
+    return out.sort((a, b) => b.rn - a.rn || a.prop.localeCompare(b.prop));
+  }
+
+  // Compares two periods by property or by client and keeps the ones that dropped.
+  function drops(data, rows, key, opts, w) {
+    const out = [];
+    for (const [name, list] of group(rows, key)) {
+      const c = list.filter(r => !r.canc && within(r.created, w.cur)), p = list.filter(r => !r.canc && within(r.created, w.prev));
+      const cr = sum(c, r => r.nights), pr = sum(p, r => r.nights);
+      if (pr < opts.minPrevRn || cr > pr * (1 - opts.dropPct / 100)) continue;
+      const sub = key === 'prop' ? 'client' : 'prop';
+      const by = new Map();
+      for (const r of p) if (!isInternal(r[sub])) by.set(r[sub], (by.get(r[sub]) || 0) + r.nights);
+      for (const r of c) if (by.has(r[sub])) by.set(r[sub], by.get(r[sub]) - r.nights);
+      const top = [...by].filter(x => x[1] > 0).sort((a, b) => b[1] - a[1]).slice(0, 3);
+      out.push({ name, prevRn: pr, curRn: cr, lostRn: pr - cr, change: cr / pr - 1, prevValue: sum(p, r => r.eur), curValue: sum(c, r => r.eur), lostValue: sum(p, r => r.eur) - sum(c, r => r.eur), from: top.map(x => x[0] + ' (−' + x[1] + ' RN)').join(', ') });
+    }
+    return out.sort((a, b) => b.lostValue - a.lostValue || b.lostRn - a.lostRn);
+  }
+
+  function declining(data, scope, opts) {
+    const props = properties(data), w = windows(data, opts.windowDays);
+    const skip = new Set(quiet(data, scope, opts).map(x => x.prop));
+    const rows = data.sales.filter(r => { const p = props.get(r.prop); return inScope(scope, p) && isLive(data, p) && !skip.has(r.prop); });
+    return { w, list: drops(data, rows, 'prop', opts, w) };
+  }
+  function clients(data, scope, opts) {
+    const props = properties(data), w = windows(data, opts.windowDays);
+    const rows = data.sales.filter(r => inScope(scope, props.get(r.prop)) && !isInternal(r.client) && r.client !== 'Unknown');
+    return { w, list: drops(data, rows, 'client', opts, w) };
+  }
+
+  /* ---------- offers that work in comparable hotels ---------- */
+  function offerGaps(data, scope, opts) {
+    const { max } = span(data), from = addDays(max, -89), yearFrom = addDays(max, -364);
+    const props = properties(data), live = liveOffers(data, max);
+    const sold = new Map();      // property -> {total, groups:Map(group -> {n, names})}
+    const yearRn = new Map();
+    for (const r of data.sales) {
+      if (r.canc) continue;
+      if (r.created >= yearFrom) yearRn.set(r.prop, (yearRn.get(r.prop) || 0) + r.nights);
+      if (r.created < from) continue;
+      let s = sold.get(r.prop); if (!s) sold.set(r.prop, s = { total: new Set(), groups: new Map() });
+      s.total.add(r.id);
+      if (r.group === 'No offer' || r.group === 'Other promo') continue;
+      let g = s.groups.get(r.group); if (!g) s.groups.set(r.group, g = { ids: new Set(), names: new Map() });
+      g.ids.add(r.id); g.names.set(r.offer, (g.names.get(r.offer) || 0) + 1);
+    }
+    const byCity = group([...props.values()].filter(p => p.city), p => p.country + '|' + p.city);
+    const byMc = group([...props.values()].filter(p => p.mc), p => p.country + '|' + p.mc);
+    const out = [];
+    for (const p of props.values()) {
+      if (!inScope(scope, p) || !isLive(data, p)) continue;
+      let area = p.city, peers = (byCity.get(p.country + '|' + p.city) || []).filter(x => x.prop !== p.prop);
+      if (peers.filter(x => sold.has(x.prop)).length < 3 && p.mc) { area = p.mc; peers = (byMc.get(p.country + '|' + p.mc) || []).filter(x => x.prop !== p.prop); }
+      const groups = new Map();
+      for (const q of peers) {
+        const s = sold.get(q.prop); if (!s) continue;
+        for (const [name, g] of s.groups) {
+          if (g.ids.size < opts.minOfferBookings) continue;
+          let a = groups.get(name); if (!a) groups.set(name, a = []);
+          a.push({ prop: q.prop, n: g.ids.size, share: g.ids.size / s.total.size, names: g.names });
+        }
+      }
+      const mine = sold.get(p.prop);
+      for (const [type, users] of groups) {
+        if (users.length < 2) continue;
+        if (mine && mine.groups.has(type)) continue;
+        if ((live.get(p.prop) || []).some(o => offerGroup(o.name || o.code, o.type).toLowerCase() === type.toLowerCase())) continue;
+        users.sort((a, b) => b.n - a.n);
+        const example = [...users[0].names].sort((a, b) => b[1] - a[1])[0][0];
+        out.push({ prop: p.prop, city: p.city, area, type, peers: users.length, peerBookings: sum(users, u => u.n), peerShare: sum(users, u => u.share) / users.length, example, exampleHotel: users[0].prop, rn: yearRn.get(p.prop) || 0 });
+      }
+    }
+    for (const x of out) x.score = x.rn * x.peerShare;
+    return out.sort((a, b) => b.score - a.score || b.peerBookings - a.peerBookings);
+  }
+
+  /* ---------- new hotels to sign, from an uploaded prospect list ---------- */
+  const STOP = new Set(['hotel', 'hotels', 'the', 'resort', 'and', 'by', 'spa', 'a', 'di', 'de', 'la', 'le', 'il']);
+  const plain = s => clean(s).normalize('NFD').replace(/[\u0300-\u036f]/g, '').toLowerCase();
+  function tokens(name, city) {
+    const c = new Set(plain(city).split(/[^\p{L}\p{N}]+/u));
+    const all = plain(name).split(/[^\p{L}\p{N}]+/u).filter(t => t && !STOP.has(t));
+    const t = all.filter(x => !c.has(x));
+    return new Set(t.length ? t : all);
+  }
+  function likeness(a, b) {
+    let n = 0; for (const t of a) if (b.has(t)) n++;
+    if (!n) return { j: 0, inside: false };
+    return { j: n / (a.size + b.size - n), inside: n === Math.min(a.size, b.size) };
+  }
+  function prospectColumns(headers) {
+    const find = (...res) => { for (const re of res) { const h = headers.find(x => re.test(clean(x))); if (h) return h; } return null; };
+    return {
+      name: find(/^(hotel|property)( name)?$/i, /hotel.?name|property.?name/i, /^name$/i, /hotel|property|struttura/i),
+      city: find(/^(city|città|citta|ville)$/i, /city|citt/i), country: find(/country|paese|nazione/i),
+      chain: find(/chain|catena|brand|group/i), stars: find(/star|rating|categor|stelle/i), contact: find(/e-?mail|contact|phone|website/i)
+    };
+  }
+  function newHotels(data, scope, prospects) {
+    if (!prospects.length || scope.type === 'property') return null;
+    const props = [...properties(data).values()];
+    const cities = new Set(props.filter(p => inScope(scope, p)).map(p => plain(p.city)));
+    const mine = props.map(p => ({ p, city: plain(p.city), t: tokens(p.prop, p.city) }));
+    const { max } = span(data), from = addDays(max, -364);
+    const demand = new Map();
+    for (const r of data.sales) if (!r.canc && r.created >= from) demand.set(plain(r.city), (demand.get(plain(r.city)) || 0) + r.nights);
+    const out = [], seen = new Set();
+    let have = 0;
+    for (const x of prospects) {
+      const city = plain(x.city), country = plain(x.country);
+      if (scope.type === 'chain') { const c = plain(scope.value); if (!plain(x.chain).includes(c) && !plain(x.name).includes(c)) continue; }
+      else if (scope.city) { if (city !== plain(scope.city)) continue; }
+      else if (scope.mc) { if (!cities.has(city) && city !== plain(scope.mc)) continue; }
+      else if (scope.country) { if (country ? country !== plain(scope.country) : !cities.has(city)) continue; }
+      const key = plain(x.name) + '|' + city; if (seen.has(key)) continue; seen.add(key);
+      const t = tokens(x.name, x.city);
+      let best = null;
+      for (const m of mine) {
+        if (city && m.city && m.city !== city) continue;
+        const l = likeness(t, m.t), score = l.j + (l.inside ? 0.01 : 0);
+        if (l.j && (!best || score > best.score)) best = { ...l, score, prop: m.p.prop };
+      }
+      if (best && best.j >= 0.8) { have++; continue; }
+      const check = best && (best.j >= 0.5 || best.inside);
+      out.push({ ...x, status: check ? 'Check: may be ' + best.prop : 'New', check: !!check, cityRn: demand.get(city) || 0 });
+    }
+    out.sort((a, b) => a.check - b.check || b.cityRn - a.cityRn || String(b.stars).localeCompare(String(a.stars)) || a.name.localeCompare(b.name));
+    return { list: out, have };
+  }
+
+  /* ---------- demand: one property against its city or master city ---------- */
+  const LOS = n => n <= 3 ? String(n) : n <= 7 ? '4-7' : n <= 14 ? '8-14' : '15+';
+  const LEAD = d => d == null ? 'Unknown' : d <= 7 ? '0-7' : d <= 14 ? '8-14' : d <= 30 ? '15-30' : d <= 60 ? '31-60' : d <= 90 ? '61-90' : '90+';
+  const median = a => { if (!a.length) return null; const s = [...a].sort((x, y) => x - y), h = s.length >> 1; return s.length % 2 ? s[h] : (s[h - 1] + s[h]) / 2; };
+  function demand(data, propName, level) {
+    const props = properties(data), me = props.get(propName);
+    if (!me) return null;
+    const area = level === 'mc' ? me.mc : me.city;
+    if (!area) return null;
+    const { max } = span(data), from = addDays(max, -364);
+    const peers = new Set([...props.values()].filter(p => p.prop !== propName && p.country === me.country && (level === 'mc' ? p.mc : p.city) === area).map(p => p.prop));
+    const recent = data.sales.filter(r => r.created >= from);
+    const mineAll = recent.filter(r => r.prop === propName), restAll = recent.filter(r => peers.has(r.prop));
+    const mine = mineAll.filter(r => !r.canc), rest = restAll.filter(r => !r.canc);
+    const rnM = sum(mine, r => r.nights), rnR = sum(rest, r => r.nights);
+    const rate = rows => rows.filter(r => r.eur > 0 && r.nights > 0).map(r => r.eur / r.nights);
+    const adr = rows => { const x = rows.filter(r => r.eur > 0); const n = sum(x, r => r.nights); return n ? sum(x, r => r.eur) / n : null; };
+    const DIMS = [['Source market', r => r.mkt], ['Client', r => r.client], ['Rate type', r => r.nr ? 'Non-refundable' : 'Flexible'], ['Meal basis', r => r.meal],
+      ['Offer type', r => r.group], ['Length of stay (nights)', r => LOS(r.nights)], ['Lead time (days)', r => LEAD(r.lead)],
+      ['Arrival day', r => r.ci ? new Date(ms(r.ci)).toLocaleDateString('en-GB', { weekday: 'long', timeZone: 'UTC' }) : 'Unknown'],
+      ['Occupancy', r => r.pax], ['Channel', r => r.channel], ['Distribution type', r => r.dist]];
+    const dims = [], missing = [];
+    for (const [title, f] of DIMS) {
+      const a = group(mine, f), b = group(rest, f);
+      const rows = [...new Set([...a.keys(), ...b.keys()])].map(k => {
+        const m = a.get(k) || [], o = b.get(k) || [];
+        return { k, mine: sum(m, r => r.nights), rest: sum(o, r => r.nights), mineShare: rnM ? sum(m, r => r.nights) / rnM : 0, restShare: rnR ? sum(o, r => r.nights) / rnR : 0, mineAdr: adr(m), restAdr: adr(o), restLines: o.length, hotels: new Set(o.map(r => r.prop)).size };
+      }).sort((x, y) => y.rest - x.rest || y.mine - x.mine);
+      dims.push({ title, rows });
+      for (const r of rows) if (r.restShare >= 0.05 && r.mineShare < r.restShare / 3 && r.k !== 'Unknown' && r.k !== 'No offer' && !(title === 'Client' && isInternal(r.k))) missing.push({ dim: title, ...r });
+    }
+    missing.sort((a, b) => b.restShare - a.restShare);
+    const months = [...new Set(mine.concat(rest).map(r => r.ci.slice(0, 7)))].sort();
+    const rates = months.map(m => { const a = mine.filter(r => r.ci.startsWith(m)), b = rest.filter(r => r.ci.startsWith(m)); return { month: m, mine: adr(a), rest: adr(b), restMedian: median(rate(b)), mineRn: sum(a, r => r.nights), restRn: sum(b, r => r.nights) }; });
+    const cancRate = rows => { const n = sum(rows, r => r.nights); return n ? sum(rows.filter(r => r.canc), r => r.nights) / n : null; };
+    const selling = new Set(rest.map(r => r.prop)).size;
+    return {
+      area, level, from, to: max, hotels: peers.size, selling,
+      totals: { mineRn: rnM, restRn: rnR, avgHotelRn: selling ? rnR / selling : 0, mineAdr: adr(mine), restAdr: adr(rest), mineCanc: cancRate(mineAll), restCanc: cancRate(restAll) },
+      dims, missing, rates
+    };
+  }
+
+  /* ---------- cancellation exclusion plan (same rules as Cancellation Analysis) ---------- */
+  const STAYS = [Infinity, 14, 10, 8, 7, 6, 5, 4, 3];
+  const BUDGETS = [0.5, 1, 1.5, 2, 2.5, 3, 4, 5, 7.5, 10];
+  function cancelBookings(data, scope) {
+    const props = properties(data), { max } = span(data), m = new Map();
+    for (const r of data.sales) {
+      if (!r.id || !inScope(scope, props.get(r.prop))) continue;
+      const b = m.get(r.id);
+      if (b) { b.rooms++; b.cost += r.rawCost; if (r.canc) b.canc = true; continue; }
+      m.set(r.id, { client: r.client, mkt: r.mkt, prop: r.prop, nights: r.nights, rooms: 1, cost: r.rawCost, curr: r.curr, canc: r.canc, nr: r.nr, ci: r.ci });
+    }
+    return [...m.values()].filter(b => b.ci <= max);      // arrived so far
+  }
+  function planScope(rows) {
+    const A = { n: [], c: [], k: [], nt: [] };
+    const mi = new Map(), ci = new Map(), li = new Map();
+    let N = 0, C = 0, K = 0;
+    const push = (map, key, i) => { let a = map.get(key); if (!a) map.set(key, a = []); a.push(i); };
+    for (const r of rows) {
+      if (isInternal(r.client)) continue;
+      const n = r.nights * r.rooms, c = r.canc ? n : 0, k = !r.canc && r.curr === 'EUR' ? r.cost : 0;
+      N += n; C += c; K += k;
+      if (r.nr) continue;
+      const i = A.n.length;
+      A.n.push(n); A.c.push(c); A.k.push(k); A.nt.push(r.nights);
+      push(mi, r.mkt, i); push(ci, r.mkt + '\u0001' + r.prop, i); push(li, r.client + '\u0001' + r.prop, i);
+    }
+    const stat = idx => { let n = 0, c = 0, k = 0; for (const i of idx) { n += A.n[i]; c += A.c[i]; k += A.k[i]; } return { n, c, k }; };
+    const items = [];
+    for (const [m, idx] of mi) items.push({ type: 'mkt', mkt: m, prop: '', idx, ...stat(idx) });
+    for (const [type, map] of [['cell', ci], ['cli', li]]) for (const [key, idx] of map) { const [m, p] = key.split('\u0001'); items.push({ type, mkt: m, prop: p, idx, ...stat(idx) }); }
+    return { A, N, C, K, items };
+  }
+  function greedyFor(S, L, cap, on) {
+    const { A } = S, F = A.n.length, keep = new Uint8Array(F).fill(1);
+    let N = S.N, C = S.C, lost = 0;
+    const rm = idx => { let dn = 0, dc = 0, dk = 0; for (const i of idx) if (keep[i]) { keep[i] = 0; dn += A.n[i]; dc += A.c[i]; dk += A.k[i]; } N -= dn; C -= dc; lost += dk; };
+    const free = on.mkt ? S.items.filter(x => x.type === 'mkt' && x.k === 0 && x.n > 0 && x.c === x.n) : [];
+    const freeSet = new Set(free);
+    for (const x of free) rm(x.idx);
+    const stay = []; for (let i = 0; i < F; i++) if (A.nt[i] > L) stay.push(i);
+    rm(stay);
+    const base = { N, C, lost };
+    const cand = S.items.filter(x => on[x.type] && !freeSet.has(x) && x.n > 0 && x.c / x.n >= 0.85);
+    const picks = [], used = new Set(), limit = cap * S.K;
+    while (picks.length < 600) {
+      let best = null;
+      for (const x of cand) {
+        if (used.has(x)) continue;
+        let dn = 0, dc = 0, dk = 0;
+        for (const i of x.idx) if (keep[i]) { dn += A.n[i]; dc += A.c[i]; dk += A.k[i]; }
+        if (dn < 1 || dc / dn < 0.85) continue;
+        if (lost + dk > limit || N - dn <= 0) continue;
+        const gain = C / N - (C - dc) / (N - dn);
+        if (gain <= 0.0002) continue;
+        const sc = gain / (dk + 300);
+        if (!best || sc > best.sc) best = { sc, x };
+      }
+      if (!best) break;
+      used.add(best.x); rm(best.x.idx);
+      picks.push({ x: best.x, N, C, lost });
+    }
+    return { L, free, base, picks };
+  }
+  function computePlan(rows, on) {
+    const S = planScope(rows);
+    if (!S.A.n.length || !S.N) return null;
+    return { S, runs: (on.stay ? STAYS : [Infinity]).map(L => greedyFor(S, L, BUDGETS[BUDGETS.length - 1] / 100, on)) };
+  }
+  function pickAt(P, budget) {
+    const limit = budget * P.S.K + 1e-9;
+    let best = null;
+    for (const run of P.runs) {
+      if (run.base.lost > limit) continue;
+      let st = run.base, k = 0;
+      for (const p of run.picks) { if (p.lost > limit) break; st = p; k++; }
+      const rate = st.C / st.N;
+      if (!best || rate < best.rate - 1e-9 || (Math.abs(rate - best.rate) <= 1e-9 && st.lost < best.st.lost)) best = { run, k, st, rate };
+    }
+    return best;
+  }
+  function planRules(P, sel) {
+    if (!sel) return null;
+    const picks = sel.run.picks.slice(0, sel.k).map(p => p.x);
+    const of = t => picks.filter(x => x.type === t).sort((a, b) => b.n - a.n);
+    return {
+      maxStay: sel.run.L === Infinity ? null : sel.run.L,
+      markets: [...sel.run.free, ...of('mkt')].sort((a, b) => b.n - a.n), cells: of('cell'), clients: of('cli'),
+      today: P.S.C / P.S.N, rate: sel.rate, lost: sel.st.lost, lostShare: P.S.K ? sel.st.lost / P.S.K : 0
+    };
+  }
+
+  /* ---------- price check dates: 5 x 2 nights, 3 x 1, 2 x 3 inside the next 120 days ---------- */
+  function priceDates(today, rnd) {
+    rnd = rnd || Math.random;
+    const used = new Set(), out = [];
+    for (const [nights, count] of [[2, 5], [1, 3], [3, 2]]) {
+      for (let i = 0; i < count; i++) {
+        let off; do { off = 1 + Math.floor(rnd() * 120); } while (used.has(off));
+        used.add(off);
+        out.push({ checkin: addDays(today, off), nights });
+      }
+    }
+    return out.sort((a, b) => a.checkin.localeCompare(b.checkin));
+  }
+  const diffPct = (ours, market) => ours > 0 && market > 0 ? (ours - market) / market : null;
+
+  root.AP = { fixDates, detectKind, offerGroup, saleRow, inScope, properties, liveBasis, isLive, span, windows, availability, quiet, declining, clients, offerGaps, prospectColumns, newHotels, demand, cancelBookings, computePlan, pickAt, planRules, priceDates, diffPct, addDays, BUDGETS };
+})(typeof self !== 'undefined' ? self : globalThis);

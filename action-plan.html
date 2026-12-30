@@ -1,0 +1,117 @@
+<!DOCTYPE html>
+<html lang="en">
+<head>
+<meta charset="utf-8">
+<meta name="viewport" content="width=device-width, initial-scale=1">
+<title>Action Plan · G2 Travel</title>
+<meta name="robots" content="noindex,nofollow">
+<style>
+:root{--blue:#1A7DC4;--bg:#f0f2f5;--card:#fff;--line:#C0C8D8;--text:#1a1a2e;--mute:#6b7a99;--warn:#B7600A;--bad:#b42318;--ok:#1e7a4a}
+[data-theme="dark"]{--blue:#4AA3E0;--bg:#0f1117;--card:#1a1d27;--line:#2e3347;--text:#e8ecf5;--mute:#8a95b3;--warn:#e0a050;--bad:#ff7b6e;--ok:#5fce8f}
+*{box-sizing:border-box}
+body{margin:0;background:var(--bg);color:var(--text);font-family:-apple-system,BlinkMacSystemFont,'Segoe UI',sans-serif;line-height:1.45;font-variant-numeric:tabular-nums}
+[hidden]{display:none!important}
+main{max-width:1280px;margin:0 auto;padding:28px}
+h2{font-size:1.6rem;margin:0 0 6px}h3{margin:0 0 10px}h4{margin:18px 0 8px;font-size:1.05rem}
+.card{background:var(--card);border:1px solid var(--line);border-radius:10px;padding:18px;margin-bottom:16px}
+.grid{display:grid;grid-template-columns:repeat(auto-fit,minmax(190px,1fr));gap:14px}
+label{display:block;font-weight:600;font-size:.88rem;margin-bottom:4px}
+input,select,button{font:inherit;color:inherit}
+input,select{width:100%;border:1px solid var(--line);border-radius:7px;padding:7px 10px;background:var(--card)}
+input[type=checkbox]{width:auto}
+.check{display:flex;gap:6px;align-items:center;margin:0}
+.btn{border:1px solid var(--line);background:var(--card);border-radius:7px;padding:8px 14px;cursor:pointer;font-weight:600}
+.btn.pri{background:var(--blue);color:#fff;border-color:var(--blue)}
+.btn:disabled{opacity:.5;cursor:not-allowed}
+.row{display:flex;gap:12px;align-items:center;flex-wrap:wrap}
+.hint{color:var(--mute);font-size:.85rem}
+.err{color:var(--bad);font-weight:600}
+.scroll{overflow:auto;max-height:460px}
+table{border-collapse:collapse;width:100%;font-size:.9rem}
+th,td{padding:6px 8px;border-bottom:1px solid var(--line);text-align:left;vertical-align:top}
+th{background:var(--bg);font-weight:600;color:var(--mute);position:sticky;top:0}
+td.n,th.n{text-align:right;white-space:nowrap}
+.kpi{display:grid;grid-template-columns:repeat(auto-fit,minmax(180px,1fr));gap:12px}
+.kpi>*{background:var(--bg);border-radius:8px;padding:12px;text-align:left;border:1px solid transparent;text-decoration:none;color:inherit}
+.kpi a:hover{border-color:var(--blue)}
+.kpi b{display:block;font-size:1.3rem}
+.neg{color:var(--bad)}.pos{color:var(--ok)}
+.hits{display:grid;gap:6px;margin-top:10px;max-height:260px;overflow:auto}
+.hit{display:flex;justify-content:space-between;gap:12px;align-items:center;border:1px solid var(--line);border-radius:8px;padding:6px 12px}
+progress{width:100%;height:10px}
+svg text{fill:var(--mute);font-size:11px}
+</style>
+<link rel="stylesheet" href="./nav.css">
+</head>
+<body>
+<header class="header" id="g2-header" data-page="plan"></header>
+<script src="./nav.js"></script>
+<main>
+  <h2>Action Plan</h2>
+
+  <section class="card">
+    <h3>1. Upload the data</h3>
+    <div class="grid" style="grid-template-columns:repeat(auto-fit,minmax(320px,1fr))">
+      <div><label for="files">Reports</label><input id="files" type="file" accept=".csv,.xlsx,.xls" multiple>
+        <p class="hint">Daily Creations (required), Availability, Offer Details, Rate Plan. Select them all together.</p></div>
+      <div><label for="prospects">Prospect hotels (optional)</label><input id="prospects" type="file" accept=".csv,.xlsx,.xls" multiple>
+        <p class="hint">A list with a hotel name column, plus city, country, chain, stars and contact if you have them.</p></div>
+    </div>
+    <div class="row"><button class="btn pri" id="load" disabled>Read files</button><span class="hint">Processing happens in this browser.</span></div>
+    <progress id="prog" value="0" max="100" hidden></progress>
+    <p class="hint" id="fileInfo"></p>
+    <p class="err" id="loadErr"></p>
+  </section>
+
+  <section class="card" id="scopeCard" hidden>
+    <h3>2. What to analyse</h3>
+    <div class="grid">
+      <div><label for="sType">Subject</label><select id="sType"><option value="area">Area</option><option value="property">Property</option><option value="chain">Chain</option></select></div>
+      <div class="sArea"><label for="sCountry">Country</label><select id="sCountry"></select></div>
+      <div class="sArea"><label for="sMc">Master City</label><select id="sMc"></select></div>
+      <div class="sArea"><label for="sCity">City</label><select id="sCity"></select></div>
+      <div class="sProp" hidden><label for="sProp">Property (type to search)</label><input id="sProp" list="propList"><datalist id="propList"></datalist></div>
+      <div class="sChain" hidden><label for="sChain">Chain</label><select id="sChain"></select></div>
+    </div>
+    <h4>Actions to include</h4>
+    <div class="row" id="include"></div>
+    <details style="margin-top:12px"><summary class="hint">Thresholds</summary>
+      <div class="grid" style="margin-top:10px">
+        <div><label for="quietRn">Quiet: under this many room nights in 12 months</label><input id="quietRn" type="number" min="1" value="50"></div>
+        <div><label for="windowDays">Declining: compare the last (days)</label><input id="windowDays" type="number" min="28" value="90"></div>
+        <div><label for="dropPct">Declining: drop of at least (%)</label><input id="dropPct" type="number" min="1" max="100" value="20"></div>
+        <div><label for="minPrevRn">Declining: at least this many room nights before</label><input id="minPrevRn" type="number" min="1" value="20"></div>
+        <div><label for="minOfferBookings">Working offer: bookings per hotel in 90 days</label><input id="minOfferBookings" type="number" min="1" value="3"></div>
+        <div><label for="horizon">Availability: next (days)</label><input id="horizon" type="number" min="1" max="730" value="90"></div>
+      </div>
+    </details>
+    <div class="row" style="margin-top:14px"><button class="btn pri" id="run">Build action plan</button><button class="btn" id="dl" hidden>Download plan (Excel)</button><span class="err" id="runErr"></span></div>
+  </section>
+
+  <div id="out"></div>
+
+  <section class="card" id="priceCard" hidden>
+    <h3>Price check</h3>
+    <p class="hint">10 random check-in dates in the next 120 days: 5 stays of 2 nights, 3 of 1 night, 2 of 3 nights. Market prices are public retail rates for the whole stay.</p>
+    <div class="grid">
+      <div><label for="pCountry">Country code</label><input id="pCountry" maxlength="2" placeholder="IT"></div>
+      <div><label for="pCity">City</label><input id="pCity"></div>
+      <div><label for="pName">Hotel name</label><input id="pName"></div>
+      <div><label for="pAdults">Adults</label><input id="pAdults" type="number" min="1" max="6" value="2"></div>
+      <div><label for="pNat">Guest nationality</label><input id="pNat" maxlength="2" value="IT"></div>
+      <div><label for="pCur">Currency</label><select id="pCur"><option>EUR</option><option>GBP</option><option>USD</option><option>CHF</option></select></div>
+      <div><label for="pBoard">Board</label><select id="pBoard"><option value="">Any</option><option>RO</option><option>BB</option><option>HB</option><option>FB</option><option>AI</option></select></div>
+      <div><label for="pBasis">Compare my rate with</label><select id="pBasis"><option value="any">Cheapest market rate</option><option value="flex">Cheapest flexible</option><option value="nr">Cheapest non-refundable</option></select></div>
+    </div>
+    <div class="row" style="margin-top:12px"><button class="btn" id="pFind">Find hotel</button><span class="hint" id="pHotel">No hotel selected</span></div>
+    <div class="hits" id="pHits" hidden></div>
+    <div class="row" style="margin-top:12px"><button class="btn" id="pDates">New dates</button><button class="btn pri" id="pRun" disabled>Load market rates</button><button class="btn" id="pDl">Download price check</button><span class="hint" id="pStatus"></span></div>
+    <div class="scroll" style="max-height:none;margin-top:12px"><table id="pTable"></table></div>
+    <p id="pSummary"></p>
+  </section>
+</main>
+<script src="https://cdnjs.cloudflare.com/ajax/libs/exceljs/4.4.0/exceljs.min.js"></script>
+<script src="./action-plan-core.js"></script>
+<script src="./action-plan-ui.js"></script>
+</body>
+</html>

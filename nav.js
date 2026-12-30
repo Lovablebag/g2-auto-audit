@@ -12,6 +12,7 @@
     { key: 'prebuy', label: 'Pre-buy Price Check', href: './prebuy.html' },
     { key: 'period', label: 'Period Compare',      href: './period.html' },
     { key: 'cancel', label: 'Cancellation Analysis', href: './cancellation.html' },
+    { key: 'plan',   label: 'Action Plan', href: './action-plan.html' },
     { key: 'promo',  label: 'Promo Geo Mail', href: './promo.html' }
   ];
   var header = document.getElementById('g2-header');
