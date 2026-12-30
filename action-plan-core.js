@@ -35,15 +35,35 @@
     return null;
   }
 
+  // Kind of an offer. Opaque, Mobile and Non-refundable only replace a rate plan when they stand alone.
+  // What the name says after the code wins; the code ("EB1: Non-Ref") is used when the name gives no kind.
+  const RATE_ONLY = 'Rate plan substitute';
+  const KINDS = [
+    ['Early Booking', /early|\bebd|\bwinter ebd/, /^(eb|ebd|ebo|ebop|early|opebd|ebdnrf)(?![a-z])/],
+    ['Last Minute', /last ?min/, /^(lm|lastm|lmfs)(?![a-z])/],
+    ['Long Stay', /long ?stay|min(imum)?\.? ?stay|mlos|mnlos|\blos(?![a-z])|\blos\d|\d ?nights? offer|\bstay \d/, /^(ls|los|mlos|wlos|minstay|mnlos|mobls)(?![a-z])/],
+    ['Flash Sale', /flash|black friday|\bsale\b|\bsales\b/, /^(fs|wfs|bf|sfs|fssp|fssum|sumfs|spfs|exfs)(?![a-z])/],
+    ['Free Night', /free ?nights?/, /^$/]
+  ];
+  const MODS = [['Opaque', /opaque|\bopq|\bop\b|\bopa?que/, /^(op|opq|mobopq|opaque)(?![a-z])|opq$|^ebop/], ['Mobile', /mobile|\bmob\b/, /^mob/]];
+  const PLAIN_RATE = /non.?ref\w*|\boff\b|\bok\b|\bpackage\b|\buk\b|\bnrf|\bnr\b|opaque|\bopq\b|\bop\b|mobile|\bmob\b|\bdeal\b|\bdiscount\b|\boffer\b|\brate\b|\boapque\b|\d+ ?%|[&+,.\-/()]/g;
   function offerGroup(offer, type) {
+    offer = clean(offer);
     if (!offer) return 'No offer';
-    if (type) return type;
-    const x = offer.toLowerCase();
-    const keys = [['flash', 'Flash Sale'], ['black friday', 'Flash Sale'], ['sale', 'Flash Sale'], ['early', 'Early Booking'], ['eb', 'Early Booking'],
-      ['last minute', 'Last Minute'], ['lm', 'Last Minute'], ['long stay', 'Long Stay'], ['night', 'Long Stay'], ['ls', 'Long Stay'],
-      ['mobile', 'Opaque'], ['opaque', 'Opaque'], ['opq', 'Opaque'], ['op', 'Opaque'], ['non-ref', 'Non-ref offer']];
-    for (const [k, v] of keys) if (k.length <= 3 ? new RegExp('^' + k + '\\d*\\b').test(x) : x.includes(k)) return v;
-    return 'Other promo';
+    const cut = offer.indexOf(':');
+    const code = (cut < 0 ? offer : offer.slice(0, cut)).trim().toLowerCase(), label = (cut < 0 ? offer : offer.slice(cut + 1)).toLowerCase();
+    let kinds = KINDS.filter(k => k[1].test(label)).map(k => k[0]);
+    if (!kinds.length) kinds = KINDS.filter(k => k[2].test(code)).map(k => k[0]);
+    if (!kinds.length && KINDS.some(k => k[0] === type)) kinds = [type];
+    let mods = MODS.filter(m => m[1].test(label)).map(m => m[0]);
+    if (!mods.length) mods = MODS.filter(m => m[2].test(code)).map(m => m[0]);
+    if (!kinds.length) {
+      // nothing but rate conditions ("Mobile & Opaque", "non refundable deal") is not a promotion
+      const rate = mods.length || type === 'Opaque' || /non.?ref|\bnrf|\bnr\b/.test(code + ' ' + label);
+      if (rate && !label.replace(PLAIN_RATE, ' ').trim()) return RATE_ONLY;
+      kinds = ['Other promotion'];
+    }
+    return kinds.concat(mods).join(' + ');
   }
 
   const offerCode = offer => clean(offer).split(':')[0].trim().toUpperCase();
@@ -66,9 +86,12 @@
     for (const r of data.sales) {
       if (!r.offer || r.offerType) continue;
       const code = offerCode(r.offer), t = exact.get(r.prop + '\u0001' + code) || common.get(code);
-      if (t) r.group = t;
+      if (t) r.group = offerGroup(r.offer, t);
     }
   }
+
+  // Contracts we manage: all Margin and Static, and Dynamic only when it comes from HyperGuest or SynXis.
+  const managed = r => !/^dynamic/i.test(clean(r['Contract'])) || /hyperguest|synxis/i.test(clean(r['Connection']) + ' ' + clean(r['Source']));
 
   /* One compact object per room line. Returns null for unusable rows. */
   function saleRow(r) {
@@ -255,7 +278,7 @@
         subs, sub1: subs[0] ? subText(subs[0]) : none, sub2: subText(subs[1]), sub3: subText(subs[2]),
         todo: status.startsWith('Rates end') ? 'Renew before the rates end' : 'Try to sign again, or sign a suggested substitute' });
     }
-    return out.sort((a, b) => b.value - a.value);
+    return out.sort((a, b) => b.rn - a.rn || b.value - a.value);
   }
   const starsOf = v => { const m = /[1-5]/.exec(clean(v)); return m ? +m[0] : null; };
   // Same stars first (one apart next, more is left out), same city before master city, then the nearest, then the most reviewed.
@@ -285,7 +308,7 @@
       const top = [...by].filter(x => x[1] > 0).sort((a, b) => b[1] - a[1]).slice(0, 3);
       out.push({ name, prevRn: pr, curRn: cr, lostRn: pr - cr, change: cr / pr - 1, prevValue: sum(p, r => r.eur), curValue: sum(c, r => r.eur), lostValue: sum(p, r => r.eur) - sum(c, r => r.eur), from: top.map(x => x[0] + ' (−' + x[1] + ' RN)').join(', ') });
     }
-    return out.sort((a, b) => b.lostValue - a.lostValue || b.lostRn - a.lostRn);
+    return out.sort((a, b) => b.lostRn - a.lostRn || b.lostValue - a.lostValue);
   }
 
   function declining(data, scope, opts) {
@@ -303,58 +326,35 @@
     return { w, list: drops(data, rows, 'client', opts, w) };
   }
 
-  /* ---------- offers that work in comparable hotels ---------- */
-  function offerGaps(data, scope, opts) {
-    const { max } = span(data), from = addDays(max, -89), yearFrom = addDays(max, -364);
-    const props = properties(data), live = liveOffers(data, max);
-    const onPlan = new Map();      // property -> offer types already set up as rate plans
-    for (const r of data.rateplans) {
-      if (!r.live || r.active === false) continue;
-      let s = onPlan.get(r.prop); if (!s) onPlan.set(r.prop, s = new Set());
-      if (r.offerType) s.add(r.offerType.toLowerCase());
-      if (r.opaque) s.add('opaque');
+  /* ---------- offers that sold best, by kind and by name (information, not instructions) ---------- */
+  function offerReport(data, scope) {
+    const props = properties(data), { max } = span(data), from = addDays(max, -364);
+    const rows = data.sales.filter(r => !r.canc && r.created >= from);
+    let pool, area = '', mine = null;
+    if (scope.type === 'property') {
+      // a property is shown against its city (its master city when fewer than 3 other hotels there sold)
+      const me = props.get(scope.value);
+      const inArea = k => rows.filter(r => { const p = props.get(r.prop); return p.country === me.country && p[k] === me[k]; });
+      pool = me.city ? inArea('city') : []; area = me.city;
+      if (new Set(pool.map(r => r.prop)).size < 4 && me.mc) { pool = inArea('mc'); area = me.mc; }
+      mine = new Map();
+      for (const r of rows) if (r.prop === me.prop) mine.set(r.group, (mine.get(r.group) || 0) + r.nights);
+    } else pool = rows.filter(r => inScope(scope, props.get(r.prop)));
+    const hotelRn = new Map();
+    let total = 0, leftOut = 0, onOffer = 0;
+    for (const r of pool) {
+      total += r.nights; hotelRn.set(r.prop, (hotelRn.get(r.prop) || 0) + r.nights);
+      if (r.group === RATE_ONLY) leftOut += r.nights; else if (r.group !== 'No offer') onOffer += r.nights;
     }
-    const sold = new Map();      // property -> {total, groups:Map(group -> {n, names})}
-    const yearRn = new Map();
-    for (const r of data.sales) {
-      if (r.canc) continue;
-      if (r.created >= yearFrom) yearRn.set(r.prop, (yearRn.get(r.prop) || 0) + r.nights);
-      if (r.created < from) continue;
-      let s = sold.get(r.prop); if (!s) sold.set(r.prop, s = { total: new Set(), groups: new Map() });
-      s.total.add(r.id);
-      if (r.group === 'No offer' || r.group === 'Other promo') continue;
-      let g = s.groups.get(r.group); if (!g) s.groups.set(r.group, g = { ids: new Set(), names: new Map() });
-      g.ids.add(r.id); g.names.set(r.offer, (g.names.get(r.offer) || 0) + 1);
-    }
-    const byCity = group([...props.values()].filter(p => p.city), p => p.country + '|' + p.city);
-    const byMc = group([...props.values()].filter(p => p.mc), p => p.country + '|' + p.mc);
-    const out = [];
-    for (const p of props.values()) {
-      if (!inScope(scope, p) || !isLive(data, p)) continue;
-      let area = p.city, peers = (byCity.get(p.country + '|' + p.city) || []).filter(x => x.prop !== p.prop);
-      if (peers.filter(x => sold.has(x.prop)).length < 3 && p.mc) { area = p.mc; peers = (byMc.get(p.country + '|' + p.mc) || []).filter(x => x.prop !== p.prop); }
-      const groups = new Map();
-      for (const q of peers) {
-        const s = sold.get(q.prop); if (!s) continue;
-        for (const [name, g] of s.groups) {
-          if (g.ids.size < opts.minOfferBookings) continue;
-          let a = groups.get(name); if (!a) groups.set(name, a = []);
-          a.push({ prop: q.prop, n: g.ids.size, share: g.ids.size / s.total.size, names: g.names });
-        }
-      }
-      const mine = sold.get(p.prop);
-      for (const [type, users] of groups) {
-        if (users.length < 2) continue;
-        if (mine && mine.groups.has(type)) continue;
-        if ((onPlan.get(p.prop) || new Set()).has(type.toLowerCase())) continue;
-        if ((live.get(p.prop) || []).some(o => offerGroup(o.name || o.code, o.type).toLowerCase() === type.toLowerCase())) continue;
-        users.sort((a, b) => b.n - a.n);
-        const example = [...users[0].names].sort((a, b) => b[1] - a[1])[0][0];
-        out.push({ prop: p.prop, city: p.city, area, type, peers: users.length, peerBookings: sum(users, u => u.n), peerShare: sum(users, u => u.share) / users.length, example, exampleHotel: users[0].prop, rn: yearRn.get(p.prop) || 0 });
-      }
-    }
-    for (const x of out) x.score = x.rn * x.peerShare;
-    return out.sort((a, b) => b.score - a.score || b.peerBookings - a.peerBookings);
+    const sold = pool.filter(r => r.group !== RATE_ONLY && r.group !== 'No offer');
+    const line = list => {
+      const rn = sum(list, r => r.nights), hotels = new Set(list.map(r => r.prop));
+      const base = [...hotels].reduce((a, h) => a + hotelRn.get(h), 0);
+      return { rn, share: total ? rn / total : 0, within: base ? rn / base : 0, hotels: hotels.size,
+        lead: median(list.filter(r => r.lead != null).map(r => r.lead)), stay: median(list.map(r => r.nights)), value: sum(list, r => r.eur) };
+    };
+    const rank = (key, f) => [...group(sold, f)].map(([name, list]) => ({ [key]: name, ...line(list), kind: list[0].group, mine: mine ? mine.get(list[0].group) || 0 : null })).sort((a, b) => b.rn - a.rn || b.share - a.share);
+    return { from, to: max, area, total, onOffer, leftOut, kinds: rank('kind', r => r.group), top: rank('name', r => r.offer + '\u0001' + r.group).slice(0, 30).map(x => ({ ...x, name: x.name.split('\u0001')[0] })) };
   }
 
   /* ---------- new hotels to sign, from an uploaded prospect list ---------- */
@@ -482,7 +482,7 @@
         return { k, mine: sum(m, r => r.nights), rest: sum(o, r => r.nights), mineShare: rnM ? sum(m, r => r.nights) / rnM : 0, restShare: rnR ? sum(o, r => r.nights) / rnR : 0, mineAdr: adr(m), restAdr: adr(o), restLines: o.length, hotels: new Set(o.map(r => r.prop)).size };
       }).sort((x, y) => y.rest - x.rest || y.mine - x.mine);
       dims.push({ title, rows });
-      for (const r of rows) if (r.restShare >= 0.05 && r.mineShare < r.restShare / 3 && r.k !== 'Unknown' && r.k !== 'No offer' && r.k !== 'Other promo' && !(title === 'Client' && isInternal(r.k))) missing.push({ dim: title, ...r });
+      for (const r of rows) if (r.restShare >= 0.05 && r.mineShare < r.restShare / 3 && r.k !== 'Unknown' && r.k !== 'No offer' && r.k !== 'Other promotion' && r.k !== RATE_ONLY && !(title === 'Client' && isInternal(r.k))) missing.push({ dim: title, ...r });
     }
     missing.sort((a, b) => b.restShare - a.restShare);
     const months = [...new Set(mine.concat(rest).map(r => r.ci.slice(0, 7)))].sort();
@@ -603,5 +603,5 @@
   }
   const diffPct = (ours, market) => ours > 0 && market > 0 ? (ours - market) / market : null;
 
-  root.AP = { directoryCountries, newTowns, HOTEL_TYPES, lost, classifyOffers, chainMatch, fixDates, detectKind, offerGroup, saleRow, inScope, properties, liveBasis, isLive, span, windows, availability, quiet, declining, clients, offerGaps, prospectColumns, newHotels, demand, cancelBookings, computePlan, pickAt, planRules, priceDates, diffPct, addDays, BUDGETS };
+  root.AP = { managed, directoryCountries, newTowns, HOTEL_TYPES, lost, classifyOffers, chainMatch, fixDates, detectKind, offerGroup, saleRow, inScope, properties, liveBasis, isLive, span, windows, availability, quiet, declining, clients, offerReport, prospectColumns, newHotels, demand, cancelBookings, computePlan, pickAt, planRules, priceDates, diffPct, addDays, BUDGETS };
 })(typeof self !== 'undefined' ? self : globalThis);

@@ -9,7 +9,7 @@
   const todayIso = () => new Date().toLocaleDateString('en-CA');
 
   const ACTIONS = [['cancel', 'Reduce cancellations'], ['lost', 'Re-sign or replace lost hotels'], ['sign', 'Sign new hotels'], ['quiet', 'Wake up quiet hotels'], ['declining', 'Win back declining hotels'],
-    ['clients', 'Recover falling clients'], ['offers', 'Load working offers'], ['avail', 'Availability'], ['demand', 'Demand comparison']];
+    ['clients', 'Recover falling clients'], ['offers', 'Offers that perform best'], ['avail', 'Availability'], ['demand', 'Demand comparison']];
 
   let DATA = null, PROSPECTS = [], PROPS = null, R = null;
 
@@ -140,7 +140,7 @@
   }
 
   async function build(scope) {
-    const opts = { today: todayIso(), quietRn: num('quietRn', 50), windowDays: num('windowDays', 90), dropPct: num('dropPct', 20), minPrevRn: num('minPrevRn', 20), minOfferBookings: num('minOfferBookings', 3), horizon: num('horizon', 90), lostRn: num('lostRn', 50) };
+    const opts = { today: todayIso(), quietRn: num('quietRn', 50), windowDays: num('windowDays', 90), dropPct: num('dropPct', 20), minPrevRn: num('minPrevRn', 20), horizon: num('horizon', 90), lostRn: num('lostRn', 50) };
     const inc = Object.fromEntries(ACTIONS.map(([k]) => [k, wanted(k)]));
     const note = [];
     const prospects = await prospectsFor(scope, opts, inc, note);
@@ -152,7 +152,7 @@
     if (inc.quiet) R.quiet = AP.quiet(DATA, scope, opts);
     if (inc.declining) R.declining = AP.declining(DATA, scope, opts);
     if (inc.clients) R.clients = AP.clients(DATA, scope, opts);
-    if (inc.offers) R.offers = AP.offerGaps(DATA, scope, opts);
+    if (inc.offers) R.offers = AP.offerReport(DATA, scope);
     if (inc.avail) R.avail = AP.availability(DATA, scope, opts);
     if (scope.type === 'property') R.level = 'city';
     if (inc.demand) R.demand = AP.demand(DATA, scope.value, R.level);
@@ -164,10 +164,11 @@
   /* ---------- tables: one definition used on screen and in Excel ---------- */
   const T = {
     lost: [['Property', r => r.prop], ['City', r => r.city], ['Stars', r => r.stars], ['Status', r => r.status], ['RN 12m', r => r.rn, 'int'], ['Value 12m', r => r.value, 'eur'], ['Last direct booking', r => r.last], ['Dynamic RN 90d', r => r.dynRn90, 'int'], ['Top clients to win over', r => r.topClients], ['Substitute 1', r => r.sub1], ['Substitute 2', r => r.sub2], ['Substitute 3', r => r.sub3], ['Contract owner', r => r.owner], ['Next step', r => r.todo]],
-    declining: [['Property', r => r.name], ['Contract', r => r.contract], ['Status', r => r.status], ['RN before', r => r.prevRn, 'int'], ['RN now', r => r.curRn, 'int'], ['Change', r => r.change, 'pct'], ['Value before', r => r.prevValue, 'eur'], ['Value now', r => r.curValue, 'eur'], ['Lost value', r => r.lostValue, 'eur'], ['Clients that dropped', r => r.from]],
+    declining: [['Property', r => r.name], ['Contract', r => r.contract], ['Status', r => r.status], ['RN before', r => r.prevRn, 'int'], ['RN now', r => r.curRn, 'int'], ['Change', r => r.change, 'pct'], ['Lost RN', r => r.lostRn, 'int'], ['Value before', r => r.prevValue, 'eur'], ['Value now', r => r.curValue, 'eur'], ['Lost value', r => r.lostValue, 'eur'], ['Clients that dropped', r => r.from]],
     quiet: [['Property', r => r.prop], ['City', r => r.city], ['Room nights 12m', r => r.rn, 'int'], ['Value 12m', r => r.value, 'eur'], ['Last booking', r => r.last || 'never'], ['Days open', r => r.openShare, 'pct'], ['Live offers', r => r.offers, 'int'], ['Next step', r => r.todo]],
-    drop: first => [[first, r => r.name], ['RN before', r => r.prevRn, 'int'], ['RN now', r => r.curRn, 'int'], ['Change', r => r.change, 'pct'], ['Value before', r => r.prevValue, 'eur'], ['Value now', r => r.curValue, 'eur'], ['Lost value', r => r.lostValue, 'eur'], [first === 'Property' ? 'Clients that dropped' : 'Hotels that dropped', r => r.from]],
-    offers: [['Property', r => r.prop], ['City', r => r.city], ['Offer type to load', r => r.type], ['Comparable area', r => r.area], ['Hotels using it', r => r.peers, 'int'], ['Their bookings 90d', r => r.peerBookings, 'int'], ['Avg share of their bookings', r => r.peerShare, 'pct'], ['Example offer', r => r.example], ['Example hotel', r => r.exampleHotel], ['Own RN 12m', r => r.rn, 'int']],
+    drop: first => [[first, r => r.name], ['RN before', r => r.prevRn, 'int'], ['RN now', r => r.curRn, 'int'], ['Change', r => r.change, 'pct'], ['Lost RN', r => r.lostRn, 'int'], ['Value before', r => r.prevValue, 'eur'], ['Value now', r => r.curValue, 'eur'], ['Lost value', r => r.lostValue, 'eur'], [first === 'Property' ? 'Clients that dropped' : 'Hotels that dropped', r => r.from]],
+    offerKinds: mine => [['Offer kind', r => r.kind], ['Room nights', r => r.rn, 'int'], ['% of all room nights', r => r.share, 'pct'], ['% within hotels using it', r => r.within, 'pct'], ['Hotels', r => r.hotels, 'int'], ['Typical lead time (days)', r => r.lead, 'int'], ['Typical stay (nights)', r => r.stay, 'int'], ['Value', r => r.value, 'eur']].concat(mine ? [['Your room nights', r => r.mine, 'int']] : []),
+    offerTop: [['Offer', r => r.name], ['Kind', r => r.kind], ['Room nights', r => r.rn, 'int'], ['% of all room nights', r => r.share, 'pct'], ['% within hotels using it', r => r.within, 'pct'], ['Hotels', r => r.hotels, 'int'], ['Typical lead time (days)', r => r.lead, 'int'], ['Typical stay (nights)', r => r.stay, 'int'], ['Value', r => r.value, 'eur']],
     towns: [['Town', r => r.city], ['Country', r => r.country], ['Hotels to sign', r => r.hotels, 'int'], ['4 and 5 star', r => r.upper, 'int'], ['Most reviewed hotel', r => r.best]],
     sign: [['Hotel', r => r.name], ['City', r => r.city], ['Country', r => r.country], ['Chain', r => r.chain], ['Stars', r => r.stars], ['Address', r => r.address], ['Guest rating', r => r.rating], ['Reviews', r => r.reviews], ['Contact', r => r.contact], ['Our hotels in that city', r => r.ourHotels, 'int'], ['Our RN in that city 12m', r => r.cityRn, 'int'], ['Status', r => r.status]],
     perProp: [['Property', r => r.prop], ['City', r => r.city], ['Days open', r => r.openDays, 'int'], ['Days checked', r => r.days, 'int'], ['% of days open', r => r.share, 'pct']],
@@ -192,13 +193,13 @@
     const out = [];
     const add = (id, title, big, small) => out.push({ id, title, big, small });
     const i = R.inc;
-    if (i.cancel) { const s = planNow(); s ? add('cancel', 'Reduce cancellations', pct(s.today, 1) + ' → ' + pct(s.rate, 1), eur(s.lost) + ' revenue given up') : add('cancel', 'Reduce cancellations', '–', 'no flexible bookings'); }
-    if (i.lost) add('lost', 'Re-sign or replace lost hotels', R.lost ? int(R.lost.length) : '–', R.lost ? eur(sumOf(R.lost, 'value')) + ' booked in 12 months' : 'needs the Rate Plan report');
+    if (i.cancel) { const s = planNow(); s ? add('cancel', 'Reduce cancellations', pct(s.today, 1) + ' → ' + pct(s.rate, 1), 'of room nights, ' + eur(s.lost) + ' revenue given up') : add('cancel', 'Reduce cancellations', '–', 'no flexible bookings'); }
+    if (i.lost) add('lost', 'Re-sign or replace lost hotels', R.lost ? int(sumOf(R.lost, 'rn')) + ' RN' : '–', R.lost ? int(R.lost.length) + ' hotels, ' + eur(sumOf(R.lost, 'value')) + ' in 12 months' : 'needs the Rate Plan report');
     if (i.sign) add('sign', 'Sign new hotels', R.sign ? int(R.sign.list.filter(x => !x.check).length) : '–', R.sign ? R.sign.list.filter(x => x.check).length + ' more to check' : 'no prospects to show');
     if (i.quiet) add('quiet', 'Wake up quiet hotels', int(R.quiet.length), 'under ' + R.opts.quietRn + ' room nights in 12 months');
-    if (i.declining) add('declining', 'Win back declining hotels', int(R.declining.list.length), eur(sumOf(R.declining.list, 'lostValue')) + ' net drop');
-    if (i.clients) add('clients', 'Recover falling clients', int(R.clients.list.length), eur(sumOf(R.clients.list, 'lostValue')) + ' net drop');
-    if (i.offers) add('offers', 'Load working offers', int(R.offers.length), new Set(R.offers.map(x => x.prop)).size + ' hotels concerned');
+    if (i.declining) add('declining', 'Win back declining hotels', int(sumOf(R.declining.list, 'lostRn')) + ' RN', int(R.declining.list.length) + ' hotels, net drop of ' + eur(sumOf(R.declining.list, 'lostValue')));
+    if (i.clients) add('clients', 'Recover falling clients', int(sumOf(R.clients.list, 'lostRn')) + ' RN', int(R.clients.list.length) + ' clients, net drop of ' + eur(sumOf(R.clients.list, 'lostValue')));
+    if (i.offers) { const k = R.offers.kinds[0]; add('offers', 'Offers that perform best', k ? int(k.rn) + ' RN' : '–', k ? esc(k.kind) + ', ' + pct(k.share, 1) + ' of all room nights' : 'no offers sold'); }
     if (i.avail) add('avail', 'Availability', R.avail && R.avail.days ? pct(R.avail.avg) : '–', R.avail ? 'average days open, next ' + R.avail.days : 'no availability report');
     if (i.demand) add('demand', 'Demand comparison', R.demand && R.demand.selling ? int(R.demand.missing.length) : '–', R.demand && R.demand.selling ? 'gaps against ' + R.demand.area : 'nothing to compare');
     return out;
@@ -241,7 +242,7 @@
 
   function render() {
     const i = R.inc, parts = [];
-    parts.push('<section class="card"><h3>Action plan · ' + esc(scopeName(R.scope)) + '</h3><div class="kpi" id="summary"></div>' + (R.note ? '<p class="hint">' + esc(R.note) + '</p>' : '') + '</section>');
+    parts.push('<section class="card"><h3>Action plan · ' + esc(scopeName(R.scope)) + '</h3><div class="kpi" id="summary"></div>' + (R.note ? '<p class="hint">' + esc(R.note) + '</p>' : '') + '<p class="hint">Sales counted: Margin and Static contracts, plus Dynamic from HyperGuest or SynXis. Ranked by room nights (RN).</p>' + '</section>');
     if (i.cancel) parts.push(card('cancel', 'Reduce cancellations', 'Arrivals so far, internal G2 clients left out. Only the flexible rate can be closed.',
       '<div class="row" style="margin-bottom:12px"><div style="width:290px"><label for="budget">Max revenue loss acceptable (%)</label><input id="budget" type="number" min="0" max="10" step="0.1" value="' + R.budget * 100 + '"></div><input id="budgetR" type="range" min="0" max="10" step="0.1" value="' + R.budget * 100 + '" style="flex:1;min-width:200px"></div><div id="cancelBody"></div>'));
     if (i.lost) parts.push(card('lost', 'Re-sign or replace lost hotels', 'Hotels with at least ' + R.opts.lostRn + ' room nights on a direct contract in 12 months that have no current rates, a held contract, or rates ending within 90 days. Substitutes are only hotels you have not signed, from the source chosen in step 2: same stars first and never more than one star apart, then same city, nearest and most reviewed. A renamed hotel can show up here too.',
@@ -249,9 +250,10 @@
     if (i.sign) parts.push(card('sign', 'Sign new hotels', R.sign ? R.sign.have + ' prospects are already in your data and are left out. Name matching is approximate: check the flagged ones.' : '',
       R.sign ? table(T.sign, R.sign.list, 'No prospect falls in this selection.') + (R.towns.length ? '<h4>Towns where you have no hotel yet</h4>' + table(T.towns, R.towns) : '') : '<p class="hint">No prospects. Choose the hotel directory in step 2, or upload a list in step 1.</p>'));
     if (i.quiet) parts.push(card('quiet', 'Wake up quiet hotels', 'Live hotels under ' + R.opts.quietRn + ' room nights booked in the 12 months to ' + AP.span(DATA).max + ', closest to the limit first.' + (AP.span(DATA).min > AP.addDays(AP.span(DATA).max, -364) ? ' Your files cover less than 12 months, so this list is longer than it should be.' : ''), table(T.quiet, R.quiet)));
-    if (i.declining) parts.push(card('declining', 'Win back declining hotels', periodNote(R.declining.w) + ' All hotels with sales, including Dynamic ones. "No current rates" = a direct contract with no rates from today in the Rate Plan report: check that first. Quiet and lost hotels are not repeated here.', table(T.declining, R.declining.list)));
+    if (i.declining) parts.push(card('declining', 'Win back declining hotels', periodNote(R.declining.w) + ' All hotels with sales. "No current rates" = a direct contract with no rates from today in the Rate Plan report: check that first. Quiet and lost hotels are not repeated here.', table(T.declining, R.declining.list)));
     if (i.clients) parts.push(card('clients', 'Recover falling clients', periodNote(R.clients.w) + ' Internal G2 clients left out.', table(T.drop('Client'), R.clients.list)));
-    if (i.offers) parts.push(card('offers', 'Load offers that work in other hotels', 'An offer type counts when at least 2 comparable hotels each sold it ' + R.opts.minOfferBookings + '+ times in 90 days, and this hotel neither sold it nor has it live as an offer or rate plan.' + (DATA.offers.length ? '' : ' No Offer Details file, so offers that are loaded but unsold cannot be seen.'), table(T.offers, R.offers)));
+    if (i.offers) { const o = R.offers; parts.push(card('offers', 'Offers that perform best', 'Booked ' + o.from + ' to ' + o.to + (o.area ? ', all hotels in ' + esc(o.area) + ' including this one' : '') + '. ' + pct(o.total ? o.onOffer / o.total : 0, 1) + ' of ' + int(o.total) + ' room nights were sold with a promotion. Opaque, Mobile and Non-refundable on their own (' + int(o.leftOut) + ' room nights) only replace a rate plan and are not ranked.',
+      o.kinds.length ? '<h4>By kind of offer</h4>' + table(T.offerKinds(R.scope.type === 'property'), o.kinds) + '<h4>Top 30 offers by name</h4>' + table(T.offerTop, o.top) : '<p class="hint">No promotion was sold in this selection.</p>')); }
     if (i.avail) parts.push(card('avail', 'Availability', R.avail ? 'A property is open on a date when any room has availability above 0 and no full closure. Room counts are ignored. Stay dates ' + R.avail.start + ' to ' + R.avail.end + (R.avail.days < R.avail.asked ? ' (the report ends before the ' + R.avail.asked + ' days asked).' : '.') : '', availBody()));
     if (i.demand) parts.push(card('demand', 'Demand comparison', '', '<div id="demandBody"></div>'));
     $('out').innerHTML = parts.join('');
@@ -408,7 +410,7 @@
     if (i.quiet) addSheet(wb, 'Quiet hotels', [['Quiet hotels', T.quiet, R.quiet]]);
     if (i.declining) addSheet(wb, 'Declining hotels', [[periodNote(R.declining.w), T.declining, R.declining.list]]);
     if (i.clients) addSheet(wb, 'Falling clients', [[periodNote(R.clients.w), T.drop('Client'), R.clients.list]]);
-    if (i.offers) addSheet(wb, 'Offers to load', [['Offers to load', T.offers, R.offers]]);
+    if (i.offers) addSheet(wb, 'Best offers', [['By kind of offer', T.offerKinds(R.scope.type === 'property'), R.offers.kinds], ['Top 30 offers by name', T.offerTop, R.offers.top]]);
     if (i.avail && R.avail) addSheet(wb, 'Availability', [['Days open per property', T.perProp, R.avail.perProp], ['Properties open each day', T.daily, R.avail.daily], ['Live hotels not in the report', [['Property', r => r.prop], ['City', r => r.city]], R.avail.missing]]);
     if (i.demand && R.demand && R.demand.selling) addSheet(wb, 'Demand', [['Gaps against ' + R.demand.area, T.missing, R.demand.missing], ['Rates booked by stay month', T.rates, R.demand.rates], ...R.demand.dims.map(d => [d.title, T.dim, d.rows])]);
     if (R.scope.type === 'property') priceSheet(wb);
