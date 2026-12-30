@@ -210,10 +210,39 @@
     return m;
   }
 
+  // What our own data shows about a quiet hotel, compared with the other hotels of its city
+  // (of its master city when fewer than 3 other hotels of the city sold).
+  const RATE_GAP = 0.1, MIN_RATE_RN = 10;
+  const isPromo = group => group !== 'No offer' && group !== RATE_ONLY;
+  function areaFinder(data, props, from) {
+    const recent = data.sales.filter(r => !r.canc && r.created >= from), cache = new Map();
+    const by = { city: group(recent, r => { const p = props.get(r.prop); return p.city ? p.country + '|' + p.city : ''; }), mc: group(recent, r => { const p = props.get(r.prop); return p.mc ? p.country + '|' + p.mc : ''; }) };
+    const describe = rows => {
+      const hotels = group(rows, r => r.prop), clients = new Map(), kinds = new Map();
+      for (const r of rows) {
+        if (!isInternal(r.client) && r.client !== 'Unknown') clients.set(r.client, (clients.get(r.client) || 0) + r.nights);
+        if (isPromo(r.group) && !r.group.startsWith('Other promotion')) kinds.set(r.group, (kinds.get(r.group) || 0) + r.nights);
+      }
+      const top = m => [...m].sort((a, b) => b[1] - a[1]).map(x => x[0]);
+      return { rows, hotels, clients: top(clients).slice(0, 5), kind: top(kinds)[0] || '' };
+    };
+    return p => {
+      for (const level of ['city', 'mc']) {
+        const key = p.country + '|' + p[level], rows = p[level] ? by[level].get(key) : null;
+        if (!rows) continue;
+        let a = cache.get(level + key); if (!a) cache.set(level + key, a = describe(rows));
+        if (a.hotels.size - (a.hotels.has(p.prop) ? 1 : 0) >= 3) return { ...a, name: p[level] };
+      }
+      return null;
+    };
+  }
   function quiet(data, scope, opts) {
     const { max } = span(data), from = addDays(max, -364);
     const props = properties(data), by = group(data.sales, 'prop'), offers = liveOffers(data, max);
     const av = availability(data, scope, opts), share = new Map(av ? av.perProp.map(x => [x.prop, x.share]) : []);
+    const areaOf = areaFinder(data, props, from);
+    const planPromo = new Set(data.rateplans.filter(r => r.live && r.active !== false && r.offerType && !/opaque|mobile|non.?ref/i.test(r.offerType)).map(r => r.prop));
+    const adr = rows => { let e = 0, n = 0; for (const r of rows) if (r.eur > 0) { e += r.eur; n += r.nights; } return { n, v: n ? e / n : null }; };
     const out = [];
     for (const p of props.values()) {
       if (!inScope(scope, p) || !isLive(data, p)) continue;
@@ -221,13 +250,31 @@
       const net = rows.filter(r => !r.canc && r.created >= from);
       const rn = sum(net, r => r.nights);
       if (rn >= opts.quietRn) continue;
-      const a = share.has(p.prop) ? share.get(p.prop) : null;
-      const n = data.offers.length ? (offers.get(p.prop) || []).length : null;
-      let todo = 'Check rates against the market and visibility with top clients';
-      if (a != null && a < 0.5) todo = 'Open availability first';
-      else if (n === 0) todo = 'Load an offer';
+      const a = share.has(p.prop) ? share.get(p.prop) : null, area = areaOf(p);
+      // rate: against hotels of the same stars when at least 3 sold, otherwise all
+      let rateGap = null;
+      const mine = adr(net);
+      if (area && mine.n >= MIN_RATE_RN) {
+        const others = area.rows.filter(r => r.prop !== p.prop);
+        const same = others.filter(r => props.get(r.prop).rating === p.rating);
+        const base = adr(new Set(same.map(r => r.prop)).size >= 3 ? same : others);
+        if (base.v) rateGap = mine.v / base.v - 1;
+      }
+      const promos = (offers.get(p.prop) || []).filter(o => isPromo(offerGroup(o.name || o.code, o.type)));
+      const hasPromo = promos.length > 0 || planPromo.has(p.prop) || net.some(r => isPromo(r.group));
+      const promoKnown = data.offers.length > 0;
+      const booked = new Set(net.map(r => r.client));
+      const missing = area ? area.clients.filter(c => !booked.has(c)).slice(0, 3) : [];
+      const promotion = hasPromo ? 'Has a promotion' : !promoKnown ? 'Unknown (no offers file)' : 'None live' + (area && area.kind ? '. ' + area.kind + ' sells best in ' + area.name : '');
+      let todo;
+      if (a != null && a < 0.5) todo = 'Open availability (open ' + Math.round(a * 100) + '% of days)';
       else if (!rows.length) todo = 'Never sold: check mapping, then rates';
-      out.push({ prop: p.prop, city: p.city, chain: p.chain, owner: p.owner, rn, value: sum(net, r => r.eur), last: rows.reduce((m, r) => !r.canc && r.created > m ? r.created : m, ''), openShare: a, offers: n, todo });
+      else if (rateGap != null && rateGap >= RATE_GAP) todo = 'Review rates (' + Math.round(rateGap * 100) + '% above ' + area.name + ')';
+      else if (promoKnown && !hasPromo) todo = 'Load a promotion' + (area && area.kind ? ': ' + area.kind : '');
+      else if (missing.length) todo = 'Push to ' + missing[0];
+      else todo = 'No clear cause in our data';
+      out.push({ prop: p.prop, city: p.city, chain: p.chain, owner: p.owner, rn, value: sum(net, r => r.eur), last: rows.reduce((m, r) => !r.canc && r.created > m ? r.created : m, ''), openShare: a,
+        rateGap, rateNote: rateGap == null ? 'Too few bookings to compare' : '', promotion, missing: missing.join(', '), todo });
     }
     return out.sort((a, b) => b.rn - a.rn || a.prop.localeCompare(b.prop));
   }
@@ -389,7 +436,7 @@
     const demand = new Map();
     for (const r of data.sales) if (!r.canc && r.created >= from) demand.set(plain(r.city), (demand.get(plain(r.city)) || 0) + r.nights);
     const count = new Map();
-    for (const m of mine) count.set(m.city, (count.get(m.city) || 0) + 1);
+    for (const m of mine) if (m.city) count.set(townKey(m.city), (count.get(townKey(m.city)) || 0) + 1);
     const around = scope.mc ? props.filter(p => inScope(scope, p)).map(locator(prospects)).filter(Boolean) : [];
     const nearby = x => around.some(h => { const d = km(h, x); return d != null && d <= NEAR_KM; });
     const spots = scope.mc ? around : scope.city ? props.filter(p => inScope(scope, p)).map(locator(prospects)).filter(Boolean) : [];
@@ -414,7 +461,7 @@
       }
       if (best && best.j >= 0.8) { have++; continue; }
       const check = best && (best.j >= 0.5 || best.inside);
-      out.push({ ...x, status: check ? 'Check: may be ' + best.prop : 'New', check: !!check, cityRn: demand.get(city) || 0, ourHotels: count.get(city) || 0 });
+      out.push({ ...x, status: check ? 'Check: may be ' + best.prop : 'New', check: !!check, cityRn: demand.get(city) || 0, ourHotels: count.get(townKey(x.city)) || 0 });
     }
     out.sort((a, b) => a.check - b.check || b.cityRn - a.cityRn || String(b.stars || '').localeCompare(String(a.stars || '')) || (b.reviews || 0) - (a.reviews || 0) || a.name.localeCompare(b.name));
     return { list: out, have };
@@ -440,8 +487,24 @@
     const towns = group(list.filter(x => !x.check && !x.ourHotels && x.city), x => plain(x.country) + '|' + plain(x.city));
     return [...towns.values()].map(l => {
       const best = l.reduce((a, b) => (b.reviews || 0) > (a.reviews || 0) || ((b.reviews || 0) === (a.reviews || 0) && (starsOf(b.stars) || 0) > (starsOf(a.stars) || 0)) ? b : a);
-      return { city: l[0].city, country: l[0].country, hotels: l.length, upper: l.filter(x => starsOf(x.stars) >= 4).length, best: best.name };
+      return { city: l[0].city, cityCode: l[0].cityCode || '', country: l[0].country, hotels: l.length, upper: l.filter(x => starsOf(x.stars) >= 4).length, best: best.name };
     }).sort((a, b) => b.hotels - a.hotels || a.city.localeCompare(b.city));
+  }
+  // "Saint-Ouen-sur-Seine" in our files is "Saint-Ouen" in the directory: compare towns without the river part.
+  const townKey = s => plain(s).replace(/[-'’.]/g, ' ').replace(/\s+/g, ' ').trim().replace(/ sur .+$/, '');
+  // Public city code (UN/LOCODE). table = [[code, name, lat, lng]] for one country; spot = where the town's hotels are.
+  function codeFinder(table) {
+    const exact = group(table, e => plain(e[1]).replace(/[-'’.]/g, ' ').replace(/\s+/g, ' ').trim()), loose = group(table, e => townKey(e[1]));
+    return (name, spot) => {
+      const key = plain(name).replace(/[-'’.]/g, ' ').replace(/\s+/g, ' ').trim();
+      let found = exact.get(key) || loose.get(townKey(name)) || [];
+      if (spot) {
+        // among namesakes take the nearest; one that is far away is another town
+        const near = found.map(e => ({ e, d: e[2] == null ? null : km(spot, { lat: e[2], lng: e[3] }) })).filter(x => x.d == null || x.d <= 30).sort((a, b) => (a.d == null ? 99 : a.d) - (b.d == null ? 99 : b.d));
+        return near.length && (near[0].d != null || found.length === 1) ? near[0].e[0] : '';
+      }
+      return found.length === 1 ? found[0][0] : '';
+    };
   }
   const NEAR_KM = 15, FAR_KM = 80;      // FAR_KM: beyond this, a matching town name is a different town
   const HOTEL_TYPES = new Set([204, 205, 206, 219]);      // hotels, motels, resorts, aparthotels
@@ -603,5 +666,5 @@
   }
   const diffPct = (ours, market) => ours > 0 && market > 0 ? (ours - market) / market : null;
 
-  root.AP = { managed, directoryCountries, newTowns, HOTEL_TYPES, lost, classifyOffers, chainMatch, fixDates, detectKind, offerGroup, saleRow, inScope, properties, liveBasis, isLive, span, windows, availability, quiet, declining, clients, offerReport, prospectColumns, newHotels, demand, cancelBookings, computePlan, pickAt, planRules, priceDates, diffPct, addDays, BUDGETS };
+  root.AP = { codeFinder, townKey, managed, directoryCountries, newTowns, HOTEL_TYPES, lost, classifyOffers, chainMatch, fixDates, detectKind, offerGroup, saleRow, inScope, properties, liveBasis, isLive, span, windows, availability, quiet, declining, clients, offerReport, prospectColumns, newHotels, demand, cancelBookings, computePlan, pickAt, planRules, priceDates, diffPct, addDays, BUDGETS };
 })(typeof self !== 'undefined' ? self : globalThis);
