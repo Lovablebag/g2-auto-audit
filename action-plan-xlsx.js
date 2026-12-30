@@ -21,7 +21,7 @@
     const o = options || {};
     // columns with nothing in them only add noise
     cols = cols.filter(c => !rows.length || rows.some(r => { const v = c[1](r); return v != null && v !== ''; }));
-    const ws = wb.addWorksheet(name, { views: [{ state: 'frozen', xSplit: 1, ySplit: 3, showGridLines: false }], pageSetup: { orientation: 'landscape', fitToPage: true, fitToWidth: 1, fitToHeight: 0 } });
+    const ws = wb.addWorksheet(name, { views: [{ showGridLines: false }], pageSetup: { orientation: 'landscape', fitToPage: true, fitToWidth: 1, fitToHeight: 0 } });
     const widths = cols.map(c => {
       let longest = 0;
       for (const r of rows.slice(0, 400)) { const v = c[1](r); if (!c[2] && v != null) longest = Math.max(longest, String(v).length); }
@@ -57,7 +57,7 @@
         const j = cols.findIndex(c => c[0] === bar);
         if (j >= 0) { const L = ws.getColumn(j + 1).letter; ws.addConditionalFormatting({ ref: L + '4:' + L + (3 + rows.length), rules: [{ type: 'dataBar', priority: 1, gradient: false, color: { argb: 'FF9DB8E0' }, cfvo: [{ type: 'num', value: 0 }, { type: 'max' }] }] }); }
       }
-    } else { ws.getCell(4, 1).value = 'Nothing to report with the current thresholds.'; }
+    } else { ws.mergeCells(4, 1, 4, Math.max(2, cols.length)); ws.getCell(4, 1).value = o.empty || 'Nothing to report with the current thresholds.'; }
     return ws;
   }
 
@@ -118,7 +118,7 @@
       list(wb, 'Top offers', 'Top 30 offers by name', 'The individual offers that sold most room nights.', T.offerTop, R.offers.top, { bars: ['Room nights'] });
     }
     if (i.sign && R.sign) {
-      list(wb, 'New hotels', 'Sign new hotels', 'Cities where you sell most come first, then by stars and number of reviews. Use the filters to pick a city or star rating. A Status starting with "Check" may be a hotel you already have.', T.sign, R.sign.list);
+      list(wb, 'New hotels', 'Sign new hotels', 'Cities where you sell most come first, then by stars and number of reviews. Use the filters to pick a city or star rating. A Status starting with "Check" may be a hotel you already have.', T.sign, R.sign.list, { empty: 'No prospect hotels for this selection. Check in the page that the hotel directory loaded.' });
       if (R.towns.length) list(wb, 'New towns', 'Towns where you have no hotel yet', 'Sorted by the number of hotels available to sign.', T.towns, R.towns, { bars: ['Hotels to sign'] });
     }
     if (i.avail && R.avail) {
