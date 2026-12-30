@@ -139,6 +139,23 @@
     return uploaded.concat(out);
   }
 
+  const codeTables = new Map();      // ISO country -> finder
+  async function addCityCodes(rows) {
+    const spots = new Map();
+    for (const x of rows) if (x.lat && x.lng) { const k = x.country + '|' + x.city; let s = spots.get(k); if (!s) spots.set(k, s = { lat: [], lng: [] }); s.lat.push(x.lat); s.lng.push(x.lng); }
+    const mid = a => a.sort((p, q) => p - q)[a.length >> 1], done = new Map();
+    for (const country of new Set(rows.map(x => x.country))) {
+      const code = countryCode(country);
+      if (!code || codeTables.has(code)) continue;
+      try { const res = await fetch('/locode/' + code + '.json'); if (res.ok) codeTables.set(code, AP.codeFinder(await res.json())); } catch (e) {}
+    }
+    for (const x of rows) {
+      const k = x.country + '|' + x.city;
+      if (!done.has(k)) { const find = codeTables.get(countryCode(x.country)), s = spots.get(k); done.set(k, find ? find(x.city, s ? { lat: mid(s.lat), lng: mid(s.lng) } : null) : ''); }
+      x.cityCode = done.get(k);
+    }
+  }
+
   async function build(scope) {
     const opts = { today: todayIso(), quietRn: num('quietRn', 50), windowDays: num('windowDays', 90), dropPct: num('dropPct', 20), minPrevRn: num('minPrevRn', 20), horizon: num('horizon', 90), lostRn: num('lostRn', 50) };
     const inc = Object.fromEntries(ACTIONS.map(([k]) => [k, wanted(k)]));
@@ -148,6 +165,7 @@
     if (inc.cancel) { R.cancelRows = AP.cancelBookings(DATA, scope); R.P = AP.computePlan(R.cancelRows, { stay: true, mkt: true, cell: true, cli: true }); }
     if (inc.lost) R.lost = AP.lost(DATA, scope, opts, prospects);
     if (inc.sign) R.sign = AP.newHotels(DATA, scope, prospects);
+    if (inc.sign && R.sign) await addCityCodes(R.sign.list);
     if (inc.sign) R.towns = R.sign ? AP.newTowns(R.sign.list) : [];
     if (inc.quiet) R.quiet = AP.quiet(DATA, scope, opts);
     if (inc.declining) R.declining = AP.declining(DATA, scope, opts);
@@ -169,8 +187,8 @@
     drop: first => [[first, r => r.name], ['RN before', r => r.prevRn, 'int'], ['RN now', r => r.curRn, 'int'], ['Change', r => r.change, 'pct'], ['Lost RN', r => r.lostRn, 'int'], ['Value before', r => r.prevValue, 'eur'], ['Value now', r => r.curValue, 'eur'], ['Lost value', r => r.lostValue, 'eur'], [first === 'Property' ? 'Clients that dropped' : 'Hotels that dropped', r => r.from]],
     offerKinds: mine => [['Offer kind', r => r.kind], ['Room nights', r => r.rn, 'int'], ['% of all room nights', r => r.share, 'pct'], ['% within hotels using it', r => r.within, 'pct'], ['Hotels', r => r.hotels, 'int'], ['Typical lead time (days)', r => r.lead, 'int'], ['Typical stay (nights)', r => r.stay, 'int'], ['Value', r => r.value, 'eur']].concat(mine ? [['Your room nights', r => r.mine, 'int']] : []),
     offerTop: [['Offer', r => r.name], ['Kind', r => r.kind], ['Room nights', r => r.rn, 'int'], ['% of all room nights', r => r.share, 'pct'], ['% within hotels using it', r => r.within, 'pct'], ['Hotels', r => r.hotels, 'int'], ['Typical lead time (days)', r => r.lead, 'int'], ['Typical stay (nights)', r => r.stay, 'int'], ['Value', r => r.value, 'eur']],
-    towns: [['Town', r => r.city], ['Country', r => r.country], ['Hotels to sign', r => r.hotels, 'int'], ['4 and 5 star', r => r.upper, 'int'], ['Most reviewed hotel', r => r.best]],
-    sign: [['Hotel', r => r.name], ['City', r => r.city], ['Country', r => r.country], ['Chain', r => r.chain], ['Stars', r => r.stars], ['Address', r => r.address], ['Guest rating', r => r.rating], ['Reviews', r => r.reviews], ['Contact', r => r.contact], ['Our hotels in that city', r => r.ourHotels, 'int'], ['Our RN in that city 12m', r => r.cityRn, 'int'], ['Status', r => r.status]],
+    towns: [['Town', r => r.city], ['City code', r => r.cityCode], ['Country', r => r.country], ['Hotels to sign', r => r.hotels, 'int'], ['4 and 5 star', r => r.upper, 'int'], ['Most reviewed hotel', r => r.best]],
+    sign: [['Hotel', r => r.name], ['City', r => r.city], ['City code', r => r.cityCode], ['Country', r => r.country], ['Chain', r => r.chain], ['Stars', r => r.stars], ['Address', r => r.address], ['Guest rating', r => r.rating], ['Reviews', r => r.reviews], ['Contact', r => r.contact], ['Our hotels in that city', r => r.ourHotels, 'int'], ['Our RN in that city 12m', r => r.cityRn, 'int'], ['Status', r => r.status]],
     perProp: [['Property', r => r.prop], ['City', r => r.city], ['Days open', r => r.openDays, 'int'], ['Days checked', r => r.days, 'int'], ['% of days open', r => r.share, 'pct']],
     daily: [['Date', r => r.date], ['Properties open', r => r.open, 'int'], ['Properties', r => r.total, 'int'], ['% open', r => r.share, 'pct']],
     missing: [['Dimension', r => r.dim], ['Segment', r => r.k], ['Share of comparison hotels', r => r.restShare, 'pct'], ['Your share', r => r.mineShare, 'pct'], ['Their room nights', r => r.rest, 'int'], ['Hotels selling it', r => r.hotels, 'int'], ['Their avg rate per night', r => r.restAdr, 'eur']],

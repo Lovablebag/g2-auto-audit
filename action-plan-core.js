@@ -389,7 +389,7 @@
     const demand = new Map();
     for (const r of data.sales) if (!r.canc && r.created >= from) demand.set(plain(r.city), (demand.get(plain(r.city)) || 0) + r.nights);
     const count = new Map();
-    for (const m of mine) count.set(m.city, (count.get(m.city) || 0) + 1);
+    for (const m of mine) if (m.city) count.set(townKey(m.city), (count.get(townKey(m.city)) || 0) + 1);
     const around = scope.mc ? props.filter(p => inScope(scope, p)).map(locator(prospects)).filter(Boolean) : [];
     const nearby = x => around.some(h => { const d = km(h, x); return d != null && d <= NEAR_KM; });
     const spots = scope.mc ? around : scope.city ? props.filter(p => inScope(scope, p)).map(locator(prospects)).filter(Boolean) : [];
@@ -414,7 +414,7 @@
       }
       if (best && best.j >= 0.8) { have++; continue; }
       const check = best && (best.j >= 0.5 || best.inside);
-      out.push({ ...x, status: check ? 'Check: may be ' + best.prop : 'New', check: !!check, cityRn: demand.get(city) || 0, ourHotels: count.get(city) || 0 });
+      out.push({ ...x, status: check ? 'Check: may be ' + best.prop : 'New', check: !!check, cityRn: demand.get(city) || 0, ourHotels: count.get(townKey(x.city)) || 0 });
     }
     out.sort((a, b) => a.check - b.check || b.cityRn - a.cityRn || String(b.stars || '').localeCompare(String(a.stars || '')) || (b.reviews || 0) - (a.reviews || 0) || a.name.localeCompare(b.name));
     return { list: out, have };
@@ -440,8 +440,24 @@
     const towns = group(list.filter(x => !x.check && !x.ourHotels && x.city), x => plain(x.country) + '|' + plain(x.city));
     return [...towns.values()].map(l => {
       const best = l.reduce((a, b) => (b.reviews || 0) > (a.reviews || 0) || ((b.reviews || 0) === (a.reviews || 0) && (starsOf(b.stars) || 0) > (starsOf(a.stars) || 0)) ? b : a);
-      return { city: l[0].city, country: l[0].country, hotels: l.length, upper: l.filter(x => starsOf(x.stars) >= 4).length, best: best.name };
+      return { city: l[0].city, cityCode: l[0].cityCode || '', country: l[0].country, hotels: l.length, upper: l.filter(x => starsOf(x.stars) >= 4).length, best: best.name };
     }).sort((a, b) => b.hotels - a.hotels || a.city.localeCompare(b.city));
+  }
+  // "Saint-Ouen-sur-Seine" in our files is "Saint-Ouen" in the directory: compare towns without the river part.
+  const townKey = s => plain(s).replace(/[-'’.]/g, ' ').replace(/\s+/g, ' ').trim().replace(/ sur .+$/, '');
+  // Public city code (UN/LOCODE). table = [[code, name, lat, lng]] for one country; spot = where the town's hotels are.
+  function codeFinder(table) {
+    const exact = group(table, e => plain(e[1]).replace(/[-'’.]/g, ' ').replace(/\s+/g, ' ').trim()), loose = group(table, e => townKey(e[1]));
+    return (name, spot) => {
+      const key = plain(name).replace(/[-'’.]/g, ' ').replace(/\s+/g, ' ').trim();
+      let found = exact.get(key) || loose.get(townKey(name)) || [];
+      if (spot) {
+        // among namesakes take the nearest; one that is far away is another town
+        const near = found.map(e => ({ e, d: e[2] == null ? null : km(spot, { lat: e[2], lng: e[3] }) })).filter(x => x.d == null || x.d <= 30).sort((a, b) => (a.d == null ? 99 : a.d) - (b.d == null ? 99 : b.d));
+        return near.length && (near[0].d != null || found.length === 1) ? near[0].e[0] : '';
+      }
+      return found.length === 1 ? found[0][0] : '';
+    };
   }
   const NEAR_KM = 15, FAR_KM = 80;      // FAR_KM: beyond this, a matching town name is a different town
   const HOTEL_TYPES = new Set([204, 205, 206, 219]);      // hotels, motels, resorts, aparthotels
@@ -603,5 +619,5 @@
   }
   const diffPct = (ours, market) => ours > 0 && market > 0 ? (ours - market) / market : null;
 
-  root.AP = { managed, directoryCountries, newTowns, HOTEL_TYPES, lost, classifyOffers, chainMatch, fixDates, detectKind, offerGroup, saleRow, inScope, properties, liveBasis, isLive, span, windows, availability, quiet, declining, clients, offerReport, prospectColumns, newHotels, demand, cancelBookings, computePlan, pickAt, planRules, priceDates, diffPct, addDays, BUDGETS };
+  root.AP = { codeFinder, townKey, managed, directoryCountries, newTowns, HOTEL_TYPES, lost, classifyOffers, chainMatch, fixDates, detectKind, offerGroup, saleRow, inScope, properties, liveBasis, isLive, span, windows, availability, quiet, declining, clients, offerReport, prospectColumns, newHotels, demand, cancelBookings, computePlan, pickAt, planRules, priceDates, diffPct, addDays, BUDGETS };
 })(typeof self !== 'undefined' ? self : globalThis);
