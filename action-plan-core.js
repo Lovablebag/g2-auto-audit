@@ -209,6 +209,65 @@
     return out.sort((a, b) => b.rn - a.rn || a.prop.localeCompare(b.prop));
   }
 
+  /* ---------- lost contracts: sold on a direct contract, but no rates going forward ---------- */
+  function lost(data, scope, opts, prospects) {
+    if (!data.rateplans.length) return null;
+    const { max } = span(data), from = addDays(max, -364), soon = addDays(max, 90);
+    const props = properties(data), stats = new Map();
+    for (const r of data.sales) {
+      if (r.canc || r.created < from) continue;
+      let s = stats.get(r.prop);
+      if (!s) stats.set(r.prop, s = { rn: 0, value: 0, eurRn: 0, directRn: 0, dynRn90: 0, clients: new Map(), mkts: new Map(), last: '' });
+      s.rn += r.nights; s.value += r.eur; if (r.eur > 0) s.eurRn += r.nights;
+      if (r.contract !== 'Dynamic') { s.directRn += r.nights; if (r.created > s.last) s.last = r.created; }
+      else if (r.created >= addDays(max, -89)) s.dynRn90 += r.nights;
+      if (!isInternal(r.client)) s.clients.set(r.client, (s.clients.get(r.client) || 0) + r.nights);
+      s.mkts.set(r.mkt, (s.mkts.get(r.mkt) || 0) + r.nights);
+    }
+    // latest end date of each hotel's live rates ('' = at least one is open-ended)
+    const ends = new Map();
+    for (const r of data.rateplans) {
+      if (!r.live || r.active === false) continue;
+      const cur = ends.get(r.prop);
+      if (cur === '') continue;
+      ends.set(r.prop, !r.validTo ? '' : !cur || r.validTo > cur ? r.validTo : cur);
+    }
+    const statusOf = p => {
+      if (!p.ratePlanLive) return p.status === 'Held' ? 'Contract held' : p.status && p.status !== 'Live' ? 'Contract ' + p.status.toLowerCase() : 'No current rates';
+      const e = ends.get(p.prop);
+      return e && e <= soon ? 'Rates end ' + e : '';
+    };
+    const av = availability(data, { type: 'area' }, opts), open = new Map(av ? av.perProp.map(x => [x.prop, x.share]) : []);
+    // hotels that could take over: live, with rates going forward, selling, and not closed out
+    const pool = [...props.values()].filter(p => p.ratePlanLive && stats.has(p.prop) && !statusOf(p) && !(open.has(p.prop) && open.get(p.prop) < 0.3));
+    const byCity = group(pool, p => p.country + '|' + p.city), byMc = group(pool, p => p.country + '|' + p.mc);
+    const overlap = (a, b) => { const ta = sum([...a.values()], x => x), tb = sum([...b.values()], x => x); if (!ta || !tb) return 0; let o = 0; for (const [k, v] of a) o += Math.min(v / ta, (b.get(k) || 0) / tb); return o; };
+    const adr = s => s.eurRn ? s.value / s.eurRn : 0;
+    const fresh = prospects && prospects.length ? newHotels(data, { type: 'area' }, prospects).list.filter(x => !x.check) : [];
+    const out = [];
+    for (const p of props.values()) {
+      const s = stats.get(p.prop);
+      if (!inScope(scope, p) || !s || s.directRn < opts.lostRn) continue;
+      const status = statusOf(p);
+      if (!status) continue;
+      let area = p.city, peers = byCity.get(p.country + '|' + p.city) || [], stars = p.rating;
+      const same = list => list.filter(x => x.prop !== p.prop && (!stars || x.rating === stars));
+      if (same(peers).length < 3 && p.mc) { area = p.mc; peers = byMc.get(p.country + '|' + p.mc) || []; }
+      const mine = adr(s);
+      const subs = same(peers).map(q => {
+        const t = stats.get(q.prop), price = mine && adr(t) ? Math.max(0, 1 - Math.abs(adr(t) - mine) / mine) : 0, cl = overlap(s.clients, t.clients);
+        return { prop: q.prop, adr: adr(t), clients: cl, rn: t.rn, open: open.has(q.prop) ? open.get(q.prop) : null, score: 0.5 * cl + 0.2 * overlap(s.mkts, t.mkts) + 0.3 * price };
+      }).sort((a, b) => b.score - a.score).slice(0, 3);
+      const signable = fresh.filter(x => plain(x.city) === plain(p.city)).slice(0, 3).map(x => x.name);
+      out.push({ prop: p.prop, city: p.city, chain: p.chain, owner: p.owner, stars, status, rn: s.rn, value: s.value, adr: mine, last: s.last, dynRn90: s.dynRn90,
+        topClients: [...s.clients].sort((a, b) => b[1] - a[1]).slice(0, 3).map(x => x[0] + ' (' + x[1] + ' RN)').join(', '),
+        area, subs, sub1: subText(subs[0]), sub2: subText(subs[1]), sub3: subText(subs[2]), prospects: signable.join(', '),
+        todo: status.startsWith('Rates end') ? 'Renew before the rates end' : 'Try to sign again, or push a substitute to its clients' });
+    }
+    return out.sort((a, b) => b.value - a.value);
+  }
+  const subText = x => x ? x.prop + ' (€' + Math.round(x.adr) + ' per night, ' + Math.round(x.clients * 100) + '% client match)' : '';
+
   // Compares two periods by property or by client and keeps the ones that dropped.
   function drops(data, rows, key, opts, w) {
     const out = [];
@@ -229,6 +288,7 @@
   function declining(data, scope, opts) {
     const props = properties(data), w = windows(data, opts.windowDays);
     const skip = new Set(quiet(data, scope, opts).map(x => x.prop));
+    for (const x of lost(data, scope, opts) || []) if (!x.status.startsWith('Rates end')) skip.add(x.prop);
     const rows = data.sales.filter(r => { const p = props.get(r.prop); return inScope(scope, p) && !skip.has(r.prop); });
     const list = drops(data, rows, 'prop', opts, w);
     for (const x of list) { const p = props.get(x.name); x.contract = p.contract; x.status = p.ratePlanLive ? 'Live' : p.status || (p.contract === 'Dynamic' ? 'Dynamic' : 'No current rates'); if (!data.rateplans.length) x.status = ''; }
@@ -500,5 +560,5 @@
   }
   const diffPct = (ours, market) => ours > 0 && market > 0 ? (ours - market) / market : null;
 
-  root.AP = { classifyOffers, chainMatch, fixDates, detectKind, offerGroup, saleRow, inScope, properties, liveBasis, isLive, span, windows, availability, quiet, declining, clients, offerGaps, prospectColumns, newHotels, demand, cancelBookings, computePlan, pickAt, planRules, priceDates, diffPct, addDays, BUDGETS };
+  root.AP = { lost, classifyOffers, chainMatch, fixDates, detectKind, offerGroup, saleRow, inScope, properties, liveBasis, isLive, span, windows, availability, quiet, declining, clients, offerGaps, prospectColumns, newHotels, demand, cancelBookings, computePlan, pickAt, planRules, priceDates, diffPct, addDays, BUDGETS };
 })(typeof self !== 'undefined' ? self : globalThis);

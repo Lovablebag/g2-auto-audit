@@ -47,7 +47,8 @@ self.onmessage = async e => {
             else avail.set(key, { prop, date, open, country: c(r['Country']), mc: c(r['Master City']), city: c(r['City']), chain: c(r['Chain']), owner: c(r['Contract Owner']), rating: c(r['Rating']), contract: c(r['Contract Type']) });
           }
         } else if (kind === 'rateplans') {
-          for (const r of rows) data.rateplans.push({ prop: c(r['Property']), country: c(r['Country']), city: c(r['City']), chain: c(r['Chain']), owner: c(r['Contract Owner']), live: c(r['Contract Status']).toLowerCase() === 'live', status: c(r['Contract Status']), contract: c(r['Type']), offerType: c(r['Offer Type']), opaque: /^y/i.test(c(r['Opaque'])), active: !c(r['RP Status']) || c(r['RP Status']).toLowerCase() === 'active' });
+          AP.fixDates(rows, ['Valid To']);
+          for (const r of rows) data.rateplans.push({ prop: c(r['Property']), country: c(r['Country']), city: c(r['City']), chain: c(r['Chain']), owner: c(r['Contract Owner']), live: c(r['Contract Status']).toLowerCase() === 'live', status: c(r['Contract Status']), contract: c(r['Type']), offerType: c(r['Offer Type']), opaque: /^y/i.test(c(r['Opaque'])), active: !c(r['RP Status']) || c(r['RP Status']).toLowerCase() === 'active', validTo: c(r['Valid To']) });
         } else if (kind === 'offers') {
           AP.fixDates(rows, ['Book To', 'Travel To']);
           for (const r of rows) data.offers.push({ prop: c(r['Property']), country: c(r['Country']), city: c(r['City']), owner: c(r['Contract Owner']), code: c(r['Offer Code']), name: c(r['Offer Name']), type: c(r['Offer Type']), bookTo: c(r['Book To']), travelTo: c(r['Travel To']), live: ['Offer Status', 'Contract Status'].every(k => !c(r[k]) || c(r[k]).toLowerCase() === 'live') });
