@@ -265,7 +265,7 @@
       const c = plain(x.city), stars = starsOf(x.stars), d = here ? km(here, x) : null;
       const near = c === city ? 0 : (mcCities && mcCities.has(c)) || (d != null && d <= NEAR_KM) ? 1 : null;
       const gap = mine == null || stars == null ? null : Math.abs(mine - stars);
-      if (near == null || (x.country && plain(x.country) !== country) || gap > 1) return null;
+      if (near == null || (d != null && d > FAR_KM) || (x.country && plain(x.country) !== country) || gap > 1) return null;
       return { ...x, near, gap, km: d, order: (gap === 0 ? 0 : gap === 1 ? 1 : 2) * 2 + near };
     }).filter(Boolean).sort((a, b) => a.order - b.order || (a.km == null ? 1e9 : a.km) - (b.km == null ? 1e9 : b.km) || (b.reviews || 0) - (a.reviews || 0) || a.name.localeCompare(b.name)).slice(0, 3);
   }
@@ -392,6 +392,10 @@
     for (const m of mine) count.set(m.city, (count.get(m.city) || 0) + 1);
     const around = scope.mc ? props.filter(p => inScope(scope, p)).map(locator(prospects)).filter(Boolean) : [];
     const nearby = x => around.some(h => { const d = km(h, x); return d != null && d <= NEAR_KM; });
+    const spots = scope.mc ? around : scope.city ? props.filter(p => inScope(scope, p)).map(locator(prospects)).filter(Boolean) : [];
+    const mid = k => spots.map(s => s[k]).sort((a, b) => a - b)[spots.length >> 1];
+    const centre = spots.length ? { lat: mid('lat'), lng: mid('lng') } : null;
+    const namesake = x => !!centre && km(centre, x) > FAR_KM;
     const out = [], seen = new Set();
     let have = 0;
     for (const x of prospects) {
@@ -400,6 +404,7 @@
       else if (scope.city) { if (city !== plain(scope.city)) continue; }
       else if (scope.mc) { if (!cities.has(city) && city !== plain(scope.mc) && !nearby(x)) continue; }
       else if (scope.country) { if (country ? country !== plain(scope.country) : !cities.has(city)) continue; }
+      if (namesake(x)) continue;
       const key = plain(x.name) + '|' + city; if (seen.has(key)) continue; seen.add(key);
       const t = tokens(x.name, x.city);
       let best = null;
@@ -438,7 +443,7 @@
       return { city: l[0].city, country: l[0].country, hotels: l.length, upper: l.filter(x => starsOf(x.stars) >= 4).length, best: best.name };
     }).sort((a, b) => b.hotels - a.hotels || a.city.localeCompare(b.city));
   }
-  const NEAR_KM = 15;
+  const NEAR_KM = 15, FAR_KM = 80;      // FAR_KM: beyond this, a matching town name is a different town
   const HOTEL_TYPES = new Set([204, 205, 206, 219]);      // hotels, motels, resorts, aparthotels
   const km = (a, b) => {
     if (![a.lat, a.lng, b.lat, b.lng].every(v => typeof v === 'number' && v !== 0)) return null;
