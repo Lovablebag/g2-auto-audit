@@ -27,6 +27,7 @@ self.onmessage = async e => {
   let done = 0;
   const raw = { sales: [], avail: [] };
   try {
+    let leftOutRn = 0;
     for (const file of files) {
       self.postMessage({ type: 'progress', text: 'Reading ' + file.name, pct: Math.round(done++ / (files.length + prospectFiles.length) * 100) });
       const isCsv = /\.(csv|tsv|txt)$/i.test(file.name);
@@ -35,7 +36,11 @@ self.onmessage = async e => {
         if (!kind) kind = AP.detectKind(file.name, head);
         if (kind === 'sales') {
           AP.fixDates(rows, ['Created (UTC)', 'Check-In']);
-          for (const r of rows) { const s = AP.saleRow(r); if (s) data.sales.push(s); }
+          for (const r of rows) {
+            const s = AP.saleRow(r); if (!s) continue;
+            if (AP.managed(r)) data.sales.push(s);
+            else if (!s.canc) leftOutRn += s.nights;
+          }
         } else if (kind === 'avail') {
           AP.fixDates(rows, ['Date']);
           for (const r of rows) {
@@ -70,6 +75,7 @@ self.onmessage = async e => {
       const get = (r, k) => col[k] ? c(r[col[k]]) : '';
       for (const r of rows) if (get(r, 'name')) prospects.push({ name: get(r, 'name'), city: get(r, 'city'), country: get(r, 'country'), chain: get(r, 'chain'), stars: get(r, 'stars'), contact: get(r, 'contact') });
     }
+    if (leftOutRn) notes.push('Left out ' + leftOutRn.toLocaleString('en-GB') + ' room nights on Dynamic contracts that are not from HyperGuest or SynXis.');
     self.postMessage({ type: 'done', data, prospects, notes });
   } catch (err) {
     self.postMessage({ type: 'error', text: String(err && err.message || err) });

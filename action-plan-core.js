@@ -70,6 +70,9 @@
     }
   }
 
+  // Contracts we manage: all Margin and Static, and Dynamic only when it comes from HyperGuest or SynXis.
+  const managed = r => !/^dynamic/i.test(clean(r['Contract'])) || /hyperguest|synxis/i.test(clean(r['Connection']) + ' ' + clean(r['Source']));
+
   /* One compact object per room line. Returns null for unusable rows. */
   function saleRow(r) {
     const prop = clean(r['Property']), created = clean(r['Created (UTC)']).slice(0, 10), status = clean(r['Status']);
@@ -255,7 +258,7 @@
         subs, sub1: subs[0] ? subText(subs[0]) : none, sub2: subText(subs[1]), sub3: subText(subs[2]),
         todo: status.startsWith('Rates end') ? 'Renew before the rates end' : 'Try to sign again, or sign a suggested substitute' });
     }
-    return out.sort((a, b) => b.value - a.value);
+    return out.sort((a, b) => b.rn - a.rn || b.value - a.value);
   }
   const starsOf = v => { const m = /[1-5]/.exec(clean(v)); return m ? +m[0] : null; };
   // Same stars first (one apart next, more is left out), same city before master city, then the nearest, then the most reviewed.
@@ -285,7 +288,7 @@
       const top = [...by].filter(x => x[1] > 0).sort((a, b) => b[1] - a[1]).slice(0, 3);
       out.push({ name, prevRn: pr, curRn: cr, lostRn: pr - cr, change: cr / pr - 1, prevValue: sum(p, r => r.eur), curValue: sum(c, r => r.eur), lostValue: sum(p, r => r.eur) - sum(c, r => r.eur), from: top.map(x => x[0] + ' (−' + x[1] + ' RN)').join(', ') });
     }
-    return out.sort((a, b) => b.lostValue - a.lostValue || b.lostRn - a.lostRn);
+    return out.sort((a, b) => b.lostRn - a.lostRn || b.lostValue - a.lostValue);
   }
 
   function declining(data, scope, opts) {
@@ -320,11 +323,11 @@
       if (r.canc) continue;
       if (r.created >= yearFrom) yearRn.set(r.prop, (yearRn.get(r.prop) || 0) + r.nights);
       if (r.created < from) continue;
-      let s = sold.get(r.prop); if (!s) sold.set(r.prop, s = { total: new Set(), groups: new Map() });
-      s.total.add(r.id);
+      let s = sold.get(r.prop); if (!s) sold.set(r.prop, s = { total: 0, groups: new Map() });
+      s.total += r.nights;
       if (r.group === 'No offer' || r.group === 'Other promo') continue;
-      let g = s.groups.get(r.group); if (!g) s.groups.set(r.group, g = { ids: new Set(), names: new Map() });
-      g.ids.add(r.id); g.names.set(r.offer, (g.names.get(r.offer) || 0) + 1);
+      let g = s.groups.get(r.group); if (!g) s.groups.set(r.group, g = { rn: 0, names: new Map() });
+      g.rn += r.nights; g.names.set(r.offer, (g.names.get(r.offer) || 0) + r.nights);
     }
     const byCity = group([...props.values()].filter(p => p.city), p => p.country + '|' + p.city);
     const byMc = group([...props.values()].filter(p => p.mc), p => p.country + '|' + p.mc);
@@ -337,9 +340,9 @@
       for (const q of peers) {
         const s = sold.get(q.prop); if (!s) continue;
         for (const [name, g] of s.groups) {
-          if (g.ids.size < opts.minOfferBookings) continue;
+          if (g.rn < opts.minOfferRn) continue;
           let a = groups.get(name); if (!a) groups.set(name, a = []);
-          a.push({ prop: q.prop, n: g.ids.size, share: g.ids.size / s.total.size, names: g.names });
+          a.push({ prop: q.prop, n: g.rn, share: s.total ? g.rn / s.total : 0, names: g.names });
         }
       }
       const mine = sold.get(p.prop);
@@ -350,11 +353,11 @@
         if ((live.get(p.prop) || []).some(o => offerGroup(o.name || o.code, o.type).toLowerCase() === type.toLowerCase())) continue;
         users.sort((a, b) => b.n - a.n);
         const example = [...users[0].names].sort((a, b) => b[1] - a[1])[0][0];
-        out.push({ prop: p.prop, city: p.city, area, type, peers: users.length, peerBookings: sum(users, u => u.n), peerShare: sum(users, u => u.share) / users.length, example, exampleHotel: users[0].prop, rn: yearRn.get(p.prop) || 0 });
+        out.push({ prop: p.prop, city: p.city, area, type, peers: users.length, peerRn: sum(users, u => u.n), peerShare: sum(users, u => u.share) / users.length, example, exampleHotel: users[0].prop, rn: yearRn.get(p.prop) || 0 });
       }
     }
     for (const x of out) x.score = x.rn * x.peerShare;
-    return out.sort((a, b) => b.score - a.score || b.peerBookings - a.peerBookings);
+    return out.sort((a, b) => b.score - a.score || b.peerRn - a.peerRn);
   }
 
   /* ---------- new hotels to sign, from an uploaded prospect list ---------- */
@@ -603,5 +606,5 @@
   }
   const diffPct = (ours, market) => ours > 0 && market > 0 ? (ours - market) / market : null;
 
-  root.AP = { directoryCountries, newTowns, HOTEL_TYPES, lost, classifyOffers, chainMatch, fixDates, detectKind, offerGroup, saleRow, inScope, properties, liveBasis, isLive, span, windows, availability, quiet, declining, clients, offerGaps, prospectColumns, newHotels, demand, cancelBookings, computePlan, pickAt, planRules, priceDates, diffPct, addDays, BUDGETS };
+  root.AP = { managed, directoryCountries, newTowns, HOTEL_TYPES, lost, classifyOffers, chainMatch, fixDates, detectKind, offerGroup, saleRow, inScope, properties, liveBasis, isLive, span, windows, availability, quiet, declining, clients, offerGaps, prospectColumns, newHotels, demand, cancelBookings, computePlan, pickAt, planRules, priceDates, diffPct, addDays, BUDGETS };
 })(typeof self !== 'undefined' ? self : globalThis);
