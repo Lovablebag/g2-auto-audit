@@ -55,11 +55,14 @@
     let kinds = KINDS.filter(k => k[1].test(label)).map(k => k[0]);
     if (!kinds.length) kinds = KINDS.filter(k => k[2].test(code)).map(k => k[0]);
     if (!kinds.length && KINDS.some(k => k[0] === type)) kinds = [type];
+    // every code starting with FS is a flash sale
+    if (code.startsWith('fs') && !kinds.includes('Flash Sale')) kinds = KINDS.map(k => k[0]).filter(k => k === 'Flash Sale' || kinds.includes(k));
     let mods = MODS.filter(m => m[1].test(label)).map(m => m[0]);
     if (!mods.length) mods = MODS.filter(m => m[2].test(code)).map(m => m[0]);
     if (!kinds.length) {
       // nothing but rate conditions ("Mobile & Opaque", "non refundable deal") is not a promotion
-      const rate = mods.length || type === 'Opaque' || /non.?ref|\bnrf|\bnr\b/.test(code + ' ' + label);
+      if (type === 'Opaque') return RATE_ONLY; // name says nothing, the data says it is opaque
+      const rate = mods.length || /non.?ref|\bnrf|\bnr\b/.test(code + ' ' + label);
       if (rate && !label.replace(PLAIN_RATE, ' ').trim()) return RATE_ONLY;
       kinds = ['Other promotion'];
     }
