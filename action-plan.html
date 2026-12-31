@@ -66,12 +66,13 @@ svg text{fill:var(--mute);font-size:11px}
   <section class="card" id="scopeCard" hidden>
     <h3>2. What to analyse</h3>
     <div class="grid">
-      <div><label for="sType">Subject</label><select id="sType"><option value="area">Area</option><option value="property">Property</option><option value="chain">Chain</option></select></div>
+      <div><label for="sType">Subject</label><select id="sType"><option value="area">Area</option><option value="property">Property</option><option value="chain">Chain</option><option value="owner">Contract owner (DM)</option></select></div>
       <div class="sArea"><label for="sCountry">Country</label><select id="sCountry"></select></div>
       <div class="sArea"><label for="sMc">Master City</label><select id="sMc"></select></div>
       <div class="sArea"><label for="sCity">City</label><select id="sCity"></select></div>
       <div class="sProp" hidden><label for="sProp">Property (type to search)</label><input id="sProp" list="propList"><datalist id="propList"></datalist></div>
       <div class="sChain" hidden><label for="sChain">Chain</label><select id="sChain"></select></div>
+      <div class="sOwner" hidden><label for="sOwner">Contract owner</label><select id="sOwner"></select></div>
     </div>
     <div class="row" style="margin-top:14px">
       <div style="width:300px"><label for="pSource">Prospect hotels from</label><select id="pSource"><option value="directory">Hotel directory (automatic)</option><option value="upload">My uploaded list</option><option value="both">Both</option></select></div>

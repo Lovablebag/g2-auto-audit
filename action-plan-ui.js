@@ -54,6 +54,9 @@
     const chains = uniq(list.map(p => p.chain)).filter(c => !/^\(?none|independent/i.test(c));
     const parents = uniq(chains.filter(c => c.includes(' - ')).map(c => c.split(' - ')[0])).filter(p => chains.filter(c => c === p || c.startsWith(p + ' - ')).length > 1);
     fill($('sChain'), uniq(chains.concat(parents.map(p => p + ' (all brands)'))), false);
+    const owners = new Map();
+    for (const p of list) if (p.owner) owners.set(p.owner, (owners.get(p.owner) || 0) + 1);
+    $('sOwner').innerHTML = [...owners].sort((a, b) => a[0].localeCompare(b[0])).map(([o, n]) => '<option value="' + esc(o) + '">' + esc(o) + ' (' + n + (n === 1 ? ' hotel)' : ' hotels)') + '</option>').join('');
     $('propList').innerHTML = uniq(list.map(p => p.prop)).map(v => '<option value="' + esc(v) + '">').join('');
     cascade(0);
     $('scopeCard').hidden = false; $('dl').hidden = true;
@@ -73,6 +76,7 @@
     document.querySelectorAll('.sArea').forEach(e => e.hidden = t !== 'area');
     document.querySelector('.sProp').hidden = t !== 'property';
     document.querySelector('.sChain').hidden = t !== 'chain';
+    document.querySelector('.sOwner').hidden = t !== 'owner';
     const box = document.querySelector('[data-a="demand"]'); box.disabled = t !== 'property'; box.parentElement.style.opacity = t === 'property' ? 1 : .45;
     const sign = document.querySelector('[data-a="sign"]'); sign.disabled = t === 'property'; sign.parentElement.style.opacity = t === 'property' ? .45 : 1;
     $('out').innerHTML = ''; $('priceCard').hidden = true; $('dl').hidden = true; R = null;
@@ -82,6 +86,7 @@
     const t = $('sType').value;
     if (t === 'property') { const v = $('sProp').value.trim(); return PROPS.has(v) ? { type: t, value: v } : null; }
     if (t === 'chain') return $('sChain').value ? { type: t, value: $('sChain').value } : null;
+    if (t === 'owner') return $('sOwner').value ? { type: t, value: $('sOwner').value } : null;
     return { type: 'area', country: $('sCountry').value, mc: $('sMc').value, city: $('sCity').value };
   }
   const scopeName = s => s.type !== 'area' ? s.value : s.city || s.mc || s.country || 'All destinations';
@@ -92,7 +97,7 @@
   $('run').onclick = () => {
     const scope = readScope();
     $('runErr').textContent = '';
-    if (!scope) { $('runErr').textContent = 'Pick a property from the list, or a chain.'; return; }
+    if (!scope) { $('runErr').textContent = 'Pick a property from the list, a chain or a contract owner.'; return; }
     $('run').disabled = true; $('run').textContent = 'Working…';
     setTimeout(async () => {
       try { await build(scope); } catch (e) { console.error(e); $('runErr').textContent = 'The plan could not be built: ' + e.message; }
@@ -122,7 +127,8 @@
     const source = $('pSource').value, uploaded = source === 'directory' ? [] : PROSPECTS;
     // quiet hotels need the directory too: it says where our hotels are, to find their neighbours
     const forProspects = source !== 'upload' && (inc.lost || (inc.sign && scope.type !== 'property'));
-    if (!forProspects && !inc.quiet) return PROSPECTS;
+    const needPositions = inc.quiet || (inc.sign && scope.type === 'owner');
+    if (!forProspects && !needPositions) return PROSPECTS;
     const lostList = inc.lost ? AP.lost(DATA, scope, opts, []) : null;
     const countries = AP.directoryCountries(DATA, scope, lostList);
     if (scope.type === 'area' && !scope.country && !scope.mc && !scope.city)
@@ -168,7 +174,7 @@
     R = { scope, opts, inc, budget: 0.025, note: note.join(' ') };
     if (inc.cancel) { R.cancelRows = AP.cancelBookings(DATA, scope); R.P = AP.computePlan(R.cancelRows, { stay: true, mkt: true, cell: true, cli: true }); }
     if (inc.lost) R.lost = AP.lost(DATA, scope, opts, prospects);
-    if (inc.sign) R.sign = AP.newHotels(DATA, scope, prospects);
+    if (inc.sign) R.sign = AP.newHotels(DATA, scope, prospects, opts.positions);
     if (inc.sign && R.sign) await addCityCodes(R.sign.list);
     if (inc.sign) R.towns = R.sign ? AP.newTowns(R.sign.list) : [];
     if (inc.quiet) R.quiet = AP.quiet(DATA, scope, opts);

@@ -122,6 +122,7 @@
   function inScope(scope, p) {
     if (scope.type === 'property') return p.prop === scope.value;
     if (scope.type === 'chain') return chainMatch(scope.value, p.chain);
+    if (scope.type === 'owner') return p.owner === scope.value;
     return (!scope.country || p.country === scope.country) && (!scope.mc || p.mc === scope.mc) && (!scope.city || p.city === scope.city);
   }
 
@@ -141,6 +142,11 @@
     for (const r of data.offers) add(r);
     // hotels without a direct contract take the contract type of their sales
     for (const r of data.sales) { const p = map.get(r.prop); if (p && !p.contract && r.contract) p.contract = r.contract; }
+    // contract owner: the current one (rate plans, availability, offers), else the one on the latest booking
+    const current = new Map(), latest = new Map(), name = v => String(v || '').replace(/\s+/g, ' ').trim();
+    for (const list of [data.offers, data.avail, data.rateplans]) for (const r of list) if (name(r.owner)) current.set(r.prop, name(r.owner));
+    for (const r of data.sales) if (name(r.owner) && (!latest.has(r.prop) || r.created >= latest.get(r.prop).created)) latest.set(r.prop, r);
+    for (const p of map.values()) p.owner = current.get(p.prop) || (latest.has(p.prop) ? name(latest.get(p.prop).owner) : '');
     // Rate Plan and Offer Details have no Master City: take it from another hotel in the same city
     const mcOf = new Map();
     for (const p of map.values()) if (p.mc) mcOf.set(p.country + '|' + p.city, p.mc);
@@ -471,7 +477,28 @@
       chain: find(/chain|catena|brand|group/i), stars: find(/star|rating|categor|stelle/i), contact: find(/e-?mail|contact|phone|website/i)
     };
   }
-  function newHotels(data, scope, prospects) {
+  // A prospect goes to the owner of our nearest hotel (within 15 km), otherwise to the owner with most hotels in its town.
+  function ownerFinder(props, where) {
+    const towns = new Map();
+    for (const p of props) {
+      if (!p.owner || !p.city) continue;
+      const k = plain(p.country) + '|' + townKey(p.city); let t = towns.get(k); if (!t) towns.set(k, t = { n: new Map(), at: [] });
+      t.n.set(p.owner, (t.n.get(p.owner) || 0) + 1); if (where.has(p.prop)) t.at.push(where.get(p.prop));
+    }
+    const located = group(props.filter(p => p.owner && where.has(p.prop)).map(p => ({ owner: p.owner, country: plain(p.country), ...where.get(p.prop) })), 'country');
+    return x => {
+      let best = null, bd = NEAR_KM;
+      if (x.lat && x.lng) for (const h of located.get(plain(x.country)) || []) {
+        if (Math.abs(h.lat - x.lat) > 0.14) continue;
+        const d = km(h, x); if (d != null && d <= bd) { bd = d; best = h.owner; }
+      }
+      if (best) return best;
+      const t = towns.get(plain(x.country) + '|' + townKey(x.city));
+      if (!t || (x.lat && t.at.length && t.at.every(h => km(h, x) > FAR_KM))) return '';
+      return [...t.n].sort((a, b) => b[1] - a[1] || a[0].localeCompare(b[0]))[0][0];
+    };
+  }
+  function newHotels(data, scope, prospects, where) {
     if (!prospects.length || scope.type === 'property') return null;
     const props = [...properties(data).values()];
     const cities = new Set(props.filter(p => inScope(scope, p)).map(p => plain(p.city)));
@@ -488,11 +515,13 @@
     const mid = k => spots.map(s => s[k]).sort((a, b) => a - b)[spots.length >> 1];
     const centre = spots.length ? { lat: mid('lat'), lng: mid('lng') } : null;
     const namesake = x => !!centre && km(centre, x) > FAR_KM;
+    const ownerOf = scope.type === 'owner' ? ownerFinder(props, where || new Map()) : null;
     const out = [], seen = new Set();
     let have = 0;
     for (const x of prospects) {
       const city = plain(x.city), country = plain(x.country);
       if (scope.type === 'chain') { const c = plain(scope.value); if (!plain(x.chain).includes(c) && !plain(x.name).includes(c)) continue; }
+      else if (ownerOf) { if (ownerOf(x) !== scope.value) continue; }
       else if (scope.city) { if (city !== plain(scope.city)) continue; }
       else if (scope.mc) { if (!cities.has(city) && city !== plain(scope.mc) && !nearby(x)) continue; }
       else if (scope.country) { if (country ? country !== plain(scope.country) : !cities.has(city)) continue; }
